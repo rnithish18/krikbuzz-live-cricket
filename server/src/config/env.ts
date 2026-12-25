@@ -1,0 +1,38 @@
+import "dotenv/config";
+import { z } from "zod";
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  CORS_ORIGIN: z.string().default("http://localhost:5173"),
+  DATABASE_URL: z.string().min(1, "DATABASE_URL is required").optional(),
+  REDIS_URL: z.string().optional(),
+  JWT_SECRET: z
+    .string()
+    .min(32, "JWT_SECRET must be at least 32 characters long"),
+  JWT_EXPIRES_IN: z.string().default("7d"),
+  SIMULATOR_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
+  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(500).max(3000).default(2000),
+  GROQ_API_KEY: z.string().optional(),
+  GROQ_MODEL: z.string().default("llama-3.1-8b-instant"),
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().default("gemini-2.0-flash"),
+  LLM_TIMEOUT_MS: z.coerce.number().int().min(500).max(15000).default(4000),
+  MODERATION_TIMEOUT_MS: z.coerce.number().int().min(500).max(5000).default(1500),
+});
+
+export type AppConfig = z.infer<typeof envSchema>;
+
+export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+      .join("; ");
+    throw new Error(`Invalid environment configuration: ${details}`);
+  }
+  return parsed.data;
+}

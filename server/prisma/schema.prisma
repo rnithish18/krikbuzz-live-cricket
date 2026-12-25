@@ -1,0 +1,182 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  FAN
+  ADMIN
+}
+
+enum MatchStatus {
+  LIVE
+  COMPLETED
+}
+
+enum ExtraType {
+  NONE
+  WIDE
+  NO_BALL
+  BYE
+  LEG_BYE
+}
+
+enum DismissalType {
+  BOWLED
+  CAUGHT
+  LBW
+  STUMPED
+  HIT_WICKET
+  RUN_OUT
+}
+
+enum PredictionStatus {
+  PENDING
+  SCORED
+}
+
+enum CommentarySource {
+  TEMPLATE
+  LLM
+}
+
+enum ModerationStatus {
+  APPROVED
+}
+
+model User {
+  id           String        @id @default(uuid())
+  email        String        @unique
+  passwordHash String
+  name         String
+  role         UserRole      @default(FAN)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+
+  @@map("users")
+}
+
+model Match {
+  id               String        @id
+  name             String
+  tournament       String
+  teamA            String
+  teamB            String
+  teamAShort       String
+  teamBShort       String
+  oversPerInnings  Int           @default(20)
+  isSimulated      Boolean       @default(true)
+  status           MatchStatus   @default(LIVE)
+  currentCycle     Int           @default(1)
+  currentInnings   Int           @default(1)
+  battingTeam      String
+  bowlingTeam      String
+  simulatorEnabled Boolean       @default(true)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  balls            Ball[]
+  predictions      Prediction[]
+  chatMessages     ChatMessage[]
+  commentaries     Commentary[]
+  summaries        Summary[]
+
+  @@map("matches")
+}
+
+model Ball {
+  id            String         @id @default(uuid())
+  matchId       String
+  seq           Int
+  cycle         Int
+  innings       Int
+  over          Int
+  ballNumber    Int
+  batter        String
+  nonStriker    String
+  bowler        String
+  batterRuns    Int            @default(0)
+  extraType     ExtraType      @default(NONE)
+  extraRuns     Int            @default(0)
+  isLegal       Boolean        @default(true)
+  isWicket      Boolean        @default(false)
+  dismissalType DismissalType?
+  strikerOut    Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  match         Match          @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@index([matchId, cycle, innings, over])
+  @@map("balls")
+}
+
+model Prediction {
+  id         String           @id @default(uuid())
+  userId     String
+  matchId    String
+  cycle      Int
+  innings    Int
+  over       Int
+  bucket     String
+  points     Int              @default(0)
+  actualRuns Int?
+  status     PredictionStatus @default(PENDING)
+  createdAt  DateTime         @default(now())
+  scoredAt   DateTime?
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match      Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, matchId, cycle, innings, over])
+  @@index([matchId, cycle, innings, over])
+  @@index([matchId, status])
+  @@map("predictions")
+}
+
+model ChatMessage {
+  id               String           @id @default(uuid())
+  userId           String
+  matchId          String
+  text             String
+  moderationStatus ModerationStatus @default(APPROVED)
+  createdAt        DateTime         @default(now())
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match            Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
+  @@map("chat_messages")
+}
+
+model Commentary {
+  id        String           @id @default(uuid())
+  matchId   String
+  ballSeq   Int
+  content   String
+  source    CommentarySource @default(TEMPLATE)
+  provider  String?
+  createdAt DateTime         @default(now())
+  match     Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, ballSeq])
+  @@index([matchId, ballSeq])
+  @@map("commentaries")
+}
+
+model Summary {
+  id         String           @id @default(uuid())
+  matchId    String
+  cycle      Int
+  innings    Int
+  highlights Json
+  source     CommentarySource @default(TEMPLATE)
+  provider   String?
+  createdAt  DateTime         @default(now())
+  match      Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, cycle, innings])
+  @@map("summaries")
+}
