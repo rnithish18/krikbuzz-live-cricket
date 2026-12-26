@@ -50,6 +50,7 @@ function makeMockLlm(intentMap?: Record<string, string>): { llm: LlmClient; call
     return {
       text: JSON.stringify({ intent: mapped }),
       provider: "groq" as const,
+      model: "openai/gpt-oss-20b",
       latencyMs: 10,
     };
   }) as unknown as LlmClient;

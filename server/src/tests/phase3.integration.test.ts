@@ -78,9 +78,9 @@ describeLive("Phase 3 real PostgreSQL + Redis two-instance integration", () => {
       vi.fn(async () => {
         if (mockedLlmFlagNext) {
           mockedLlmFlagNext = false;
-          return { text: '{"flagged":true}', provider: "groq" as const, latencyMs: 12 };
+          return { text: '{"flagged":true}', provider: "groq" as const, model: "openai/gpt-oss-20b", latencyMs: 12 };
         }
-        return { text: '{"flagged":false}', provider: "groq" as const, latencyMs: 12 };
+        return { text: '{"flagged":false}', provider: "groq" as const, model: "openai/gpt-oss-20b", latencyMs: 12 };
       }),
       {
         getStats: () => ({ calls: 0, rateLimited429: 0, fallbacks: 0, errors: 0, cooldownUntil: { groq: 0, gemini: 0 } }),

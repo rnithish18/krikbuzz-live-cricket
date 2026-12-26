@@ -18,9 +18,9 @@ const envSchema = z.object({
     .transform((v) => v === "true"),
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(500).max(3000).default(2000),
   GROQ_API_KEY: z.string().optional(),
-  GROQ_MODEL: z.string().default("llama-3.1-8b-instant"),
+  GROQ_MODEL: z.string().default("openai/gpt-oss-20b"),
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default("gemini-2.0-flash"),
+  GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
   LLM_TIMEOUT_MS: z.coerce.number().int().min(500).max(15000).default(4000),
   MODERATION_TIMEOUT_MS: z.coerce.number().int().min(500).max(5000).default(1500),
 });

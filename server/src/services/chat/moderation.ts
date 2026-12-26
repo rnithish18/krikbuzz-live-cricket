@@ -182,8 +182,9 @@ export class ChatModerator {
       system: MODERATION_SYSTEM_PROMPT,
       user: `<user_message>${safeData}</user_message>`,
       timeoutMs: this.timeoutMs,
-      maxTokens: 20,
+      maxTokens: 320,
       temperature: 0,
+      reasoningEffort: "low",
     });
 
     if (!res) {

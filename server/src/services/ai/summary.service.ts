@@ -185,8 +185,9 @@ export class SummaryService {
         candidates.map((c) => ({ id: c.id, fact: c.template }))
       ),
       timeoutMs: this.timeoutMs,
-      maxTokens: 260,
+      maxTokens: 1024,
       temperature: 0.2,
+      reasoningEffort: "low",
     });
 
     if (llmRes) {

@@ -105,7 +105,7 @@ describe("Chat moderation (EN/TA/HI blocklist + LLM with 1.5s timeout)", () => {
       vi.fn(async (req: { user: string; timeoutMs: number }) => {
         capturedUserPrompt = req.user;
         expect(req.timeoutMs).toBe(1500);
-        return { text: '{"flagged":true}', provider: "groq" as const, latencyMs: 42 };
+        return { text: '{"flagged":true}', provider: "groq" as const, model: "openai/gpt-oss-20b", latencyMs: 42 };
       }),
       {
         getStats: () => ({ calls: 1, rateLimited429: 0, fallbacks: 0, errors: 0, cooldownUntil: { groq: 0, gemini: 0 } }),

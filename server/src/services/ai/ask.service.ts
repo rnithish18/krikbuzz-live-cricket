@@ -342,8 +342,9 @@ export class AskService {
         system: CLASSIFY_SYSTEM_PROMPT,
         user: `<question>${safeQuestion}</question>`,
         timeoutMs: this.timeoutMs,
-        maxTokens: 24,
+        maxTokens: 320,
         temperature: 0,
+        reasoningEffort: "low",
       });
       if (llmRes) {
         intent = parseIntentResponse(llmRes.text);

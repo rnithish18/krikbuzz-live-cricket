@@ -27,7 +27,7 @@ const DATABASE_URL = process.env.DATABASE_URL;
 const REDIS_URL = process.env.REDIS_URL;
 const describeLive = DATABASE_URL && REDIS_URL ? describe : describe.skip;
 
-function makeMockLlm(impl: (req: { system: string; user: string; timeoutMs: number }) => Promise<{ text: string; provider: "groq" | "gemini"; latencyMs: number } | null>): LlmClient {
+function makeMockLlm(impl: (req: { system: string; user: string; timeoutMs: number }) => Promise<{ text: string; provider: "groq" | "gemini"; model: string; latencyMs: number } | null>): LlmClient {
   const fn = vi.fn(impl) as unknown as LlmClient;
   fn.getStats = () => ({
     calls: (fn as unknown as ReturnType<typeof vi.fn>).mock.calls.length,
@@ -221,6 +221,7 @@ describeLive("Phase 4 real PostgreSQL + Redis integration", () => {
       expect(parsed).toHaveLength(4);
       return {
         provider: "groq",
+        model: "openai/gpt-oss-20b",
         latencyMs: 30,
         text: JSON.stringify([
           { seq: parsed[0]!.seq, line: "Rao nudges Iyer for a single." }, // VALID
@@ -335,11 +336,12 @@ describeLive("Phase 4 real PostgreSQL + Redis integration", () => {
     const mockLlm = makeMockLlm(async (req) => {
       if (llmMode === "down") return null;
       if (req.system.includes("classify")) {
-        return { text: '{"intent":"top_scorer"}', provider: "groq", latencyMs: 15 };
+        return { text: '{"intent":"top_scorer"}', provider: "groq", model: "openai/gpt-oss-20b", latencyMs: 15 };
       }
       // Summary: highlight 1 valid, highlight 2 hallucinated ("fifty"), highlight 3 valid
       return {
         provider: "groq",
+        model: "openai/gpt-oss-20b",
         latencyMs: 25,
         text: JSON.stringify([
           { id: 1, text: "Over 1 yielded 5 runs and 0 wickets." },

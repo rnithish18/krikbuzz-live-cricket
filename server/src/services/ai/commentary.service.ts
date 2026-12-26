@@ -199,8 +199,9 @@ export class CommentaryService {
         system: COMMENTARY_SYSTEM_PROMPT,
         user: JSON.stringify(payload),
         timeoutMs: this.timeoutMs,
-        maxTokens: 280,
+        maxTokens: 1024,
         temperature: 0.3,
+        reasoningEffort: "low",
       });
       if (!res) return;
 
