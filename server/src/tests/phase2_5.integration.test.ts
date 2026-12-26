@@ -2,7 +2,7 @@ import "dotenv/config";
 import crypto from "node:crypto";
 import http from "node:http";
 import { WebSocket } from "ws";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   OVER_START,
   type BallWsEvent,
@@ -72,6 +72,10 @@ describeLive("Phase 2.5 real PostgreSQL + Redis integration", () => {
   const testMatchId = `int-match-${runId}`;
   const testEmail = `int-${runId}@krikbuzz.local`;
   const prisma = getPrisma();
+
+  beforeAll(async () => {
+    await prisma.$connect();
+  });
 
   afterAll(async () => {
     // Only remove synthetic rows created by this test run (scoped by unique ID).

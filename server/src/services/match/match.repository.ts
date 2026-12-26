@@ -42,10 +42,18 @@ export interface NextMatchState {
   bowlingTeam: string;
 }
 
+export interface MatchLockSnapshot {
+  match: MatchSummary | null;
+  latestBall: BallRecord | null;
+  msSinceLatestBall: number | null;
+}
+
 export interface MatchLockContext {
   getLatestBall(): Promise<BallRecord | null>;
   /** Returns milliseconds elapsed since latest ball using DB clock (immune to host clock skew). */
   getMsSinceLatestBall(): Promise<number | null>;
+  /** Fetches match, latest ball, and DB-clock age in a single round-trip. */
+  getSnapshot(): Promise<MatchLockSnapshot>;
   getBallsForCycle(cycle: number): Promise<BallRecord[]>;
   getMatch(): Promise<MatchSummary | null>;
   saveBallAndUpdateMatch(
@@ -251,6 +259,136 @@ export class PrismaMatchRepository implements MatchRepository {
           const num = Number(val);
           return Number.isFinite(num) ? num : null;
         },
+        async getSnapshot() {
+          const rows = await tx.$queryRaw<
+            Array<{
+              m_id: string;
+              m_name: string;
+              m_tournament: string;
+              m_teamA: string;
+              m_teamB: string;
+              m_teamAShort: string;
+              m_teamBShort: string;
+              m_oversPerInnings: number;
+              m_isSimulated: boolean;
+              m_status: "LIVE" | "COMPLETED";
+              m_currentCycle: number;
+              m_currentInnings: number;
+              m_battingTeam: string;
+              m_bowlingTeam: string;
+              m_simulatorEnabled: boolean;
+              b_matchId: string | null;
+              b_seq: number | null;
+              b_cycle: number | null;
+              b_innings: number | null;
+              b_over: number | null;
+              b_ballNumber: number | null;
+              b_batter: string | null;
+              b_nonStriker: string | null;
+              b_bowler: string | null;
+              b_batterRuns: number | null;
+              b_extraType: DbExtraType | null;
+              b_extraRuns: number | null;
+              b_isWicket: boolean | null;
+              b_dismissalType: DbDismissalType | null;
+              b_strikerOut: boolean | null;
+              b_createdAt: Date | null;
+              age_ms: unknown;
+            }>
+          >`
+            SELECT
+              m."id" AS m_id,
+              m."name" AS m_name,
+              m."tournament" AS m_tournament,
+              m."teamA" AS "m_teamA",
+              m."teamB" AS "m_teamB",
+              m."teamAShort" AS "m_teamAShort",
+              m."teamBShort" AS "m_teamBShort",
+              m."oversPerInnings" AS "m_oversPerInnings",
+              m."isSimulated" AS "m_isSimulated",
+              m."status" AS m_status,
+              m."currentCycle" AS "m_currentCycle",
+              m."currentInnings" AS "m_currentInnings",
+              m."battingTeam" AS "m_battingTeam",
+              m."bowlingTeam" AS "m_bowlingTeam",
+              m."simulatorEnabled" AS "m_simulatorEnabled",
+              b."matchId" AS "b_matchId",
+              b."seq" AS b_seq,
+              b."cycle" AS b_cycle,
+              b."innings" AS b_innings,
+              b."over" AS b_over,
+              b."ballNumber" AS "b_ballNumber",
+              b."batter" AS b_batter,
+              b."nonStriker" AS "b_nonStriker",
+              b."bowler" AS b_bowler,
+              b."batterRuns" AS "b_batterRuns",
+              b."extraType" AS "b_extraType",
+              b."extraRuns" AS "b_extraRuns",
+              b."isWicket" AS "b_isWicket",
+              b."dismissalType" AS "b_dismissalType",
+              b."strikerOut" AS "b_strikerOut",
+              b."createdAt" AS "b_createdAt",
+              CASE WHEN b."createdAt" IS NULL THEN NULL
+                   ELSE (EXTRACT(EPOCH FROM (NOW() - b."createdAt")) * 1000)::double precision
+              END AS age_ms
+            FROM "matches" m
+            LEFT JOIN LATERAL (
+              SELECT * FROM "balls"
+              WHERE "matchId" = m."id"
+              ORDER BY "seq" DESC
+              LIMIT 1
+            ) b ON true
+            WHERE m."id" = ${matchId}
+          `;
+          const r = rows[0];
+          if (!r) return { match: null, latestBall: null, msSinceLatestBall: null };
+          const match: MatchSummary = {
+            id: r.m_id,
+            name: r.m_name,
+            tournament: r.m_tournament,
+            teamA: r.m_teamA,
+            teamB: r.m_teamB,
+            teamAShort: r.m_teamAShort,
+            teamBShort: r.m_teamBShort,
+            oversPerInnings: r.m_oversPerInnings,
+            isSimulated: r.m_isSimulated,
+            label: r.m_isSimulated ? "simulated" : "live",
+            status: r.m_status,
+            currentCycle: r.m_currentCycle,
+            currentInnings: r.m_currentInnings,
+            battingTeam: r.m_battingTeam,
+            bowlingTeam: r.m_bowlingTeam,
+            simulatorEnabled: r.m_simulatorEnabled,
+          };
+          const latestBall: BallRecord | null =
+            r.b_seq !== null && r.b_matchId !== null && r.b_createdAt !== null
+              ? {
+                  matchId: r.b_matchId,
+                  seq: r.b_seq,
+                  cycle: r.b_cycle!,
+                  innings: r.b_innings!,
+                  over: r.b_over!,
+                  ballNumber: r.b_ballNumber!,
+                  batter: r.b_batter!,
+                  nonStriker: r.b_nonStriker!,
+                  bowler: r.b_bowler!,
+                  batterRuns: r.b_batterRuns!,
+                  extraType: r.b_extraType as ExtraType,
+                  extraRuns: r.b_extraRuns!,
+                  isWicket: r.b_isWicket!,
+                  dismissalType: (r.b_dismissalType as DismissalType | null) ?? null,
+                  strikerOut: r.b_strikerOut ?? true,
+                  timestamp: r.b_createdAt.toISOString(),
+                }
+              : null;
+          const numAge =
+            r.age_ms === null || r.age_ms === undefined ? NaN : Number(r.age_ms);
+          return {
+            match,
+            latestBall,
+            msSinceLatestBall: Number.isFinite(numAge) ? numAge : null,
+          };
+        },
         async getBallsForCycle(cycle: number) {
           const rows = await tx.ball.findMany({
             where: { matchId, cycle },
@@ -263,36 +401,55 @@ export class PrismaMatchRepository implements MatchRepository {
           return row ? toMatchSummary(row) : null;
         },
         async saveBallAndUpdateMatch(ball, nextState) {
-          const created = await tx.ball.create({
-            data: {
-              matchId: ball.matchId,
-              seq: ball.seq,
-              cycle: ball.cycle,
-              innings: ball.innings,
-              over: ball.over,
-              ballNumber: ball.ballNumber,
-              batter: ball.batter,
-              nonStriker: ball.nonStriker,
-              bowler: ball.bowler,
-              batterRuns: ball.batterRuns,
-              extraType: ball.extraType as DbExtraType,
-              extraRuns: ball.extraRuns,
-              isLegal: ball.isLegal,
-              isWicket: ball.isWicket,
-              dismissalType: ball.dismissalType as DbDismissalType | null,
-              strikerOut: ball.strikerOut,
-            },
-          });
-          await tx.match.update({
-            where: { id: matchId },
-            data: {
-              currentCycle: nextState.currentCycle,
-              currentInnings: nextState.currentInnings,
-              battingTeam: nextState.battingTeam,
-              bowlingTeam: nextState.bowlingTeam,
-            },
-          });
-          return toBallRecord(created);
+          const id = crypto.randomUUID();
+          // Single CTE round-trip: insert ball + update match state atomically.
+          const inserted = await tx.$queryRaw<
+            Array<{ createdAt: Date }>
+          >`
+            WITH ins AS (
+              INSERT INTO "balls" (
+                "id", "matchId", "seq", "cycle", "innings", "over", "ballNumber",
+                "batter", "nonStriker", "bowler", "batterRuns", "extraType", "extraRuns",
+                "isLegal", "isWicket", "dismissalType", "strikerOut", "createdAt"
+              ) VALUES (
+                ${id}, ${ball.matchId}, ${ball.seq}, ${ball.cycle}, ${ball.innings},
+                ${ball.over}, ${ball.ballNumber}, ${ball.batter}, ${ball.nonStriker},
+                ${ball.bowler}, ${ball.batterRuns}, ${ball.extraType}::"ExtraType",
+                ${ball.extraRuns}, ${ball.isLegal}, ${ball.isWicket},
+                ${ball.dismissalType}::"DismissalType", ${ball.strikerOut}, NOW()
+              )
+              RETURNING "createdAt"
+            ),
+            upd AS (
+              UPDATE "matches"
+              SET
+                "currentCycle" = ${nextState.currentCycle},
+                "currentInnings" = ${nextState.currentInnings},
+                "battingTeam" = ${nextState.battingTeam},
+                "bowlingTeam" = ${nextState.bowlingTeam},
+                "updatedAt" = NOW()
+              WHERE "id" = ${matchId}
+            )
+            SELECT "createdAt" FROM ins
+          `;
+          return {
+            matchId: ball.matchId,
+            seq: ball.seq,
+            cycle: ball.cycle,
+            innings: ball.innings,
+            over: ball.over,
+            ballNumber: ball.ballNumber,
+            batter: ball.batter,
+            nonStriker: ball.nonStriker,
+            bowler: ball.bowler,
+            batterRuns: ball.batterRuns,
+            extraType: ball.extraType,
+            extraRuns: ball.extraRuns,
+            isWicket: ball.isWicket,
+            dismissalType: ball.dismissalType,
+            strikerOut: ball.strikerOut,
+            timestamp: (inserted[0]?.createdAt ?? new Date()).toISOString(),
+          };
         },
       };
 

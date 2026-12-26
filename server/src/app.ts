@@ -4,12 +4,19 @@ import helmet from "helmet";
 import type { AppConfig } from "./config/env.js";
 import { createAuthMiddleware } from "./middleware/auth.middleware.js";
 import { errorHandler } from "./middleware/error.middleware.js";
+import type { EventBus } from "./realtime/event-bus.js";
 import { createAuthRouter } from "./routes/auth.routes.js";
+import { createChatRouter } from "./routes/chat.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 import { createMatchRouter } from "./routes/match.routes.js";
+import { createPredictionRouter } from "./routes/prediction.routes.js";
 import { AuthService } from "./services/auth/auth.service.js";
 import type { UserRepository } from "./services/auth/user.repository.js";
+import type { PrismaChatRepository } from "./services/chat/chat.repository.js";
+import type { ChatModerator } from "./services/chat/moderation.js";
+import type { ChatRateLimiter } from "./services/chat/rate-limiter.js";
 import type { MatchRepository } from "./services/match/match.repository.js";
+import type { PredictionService } from "./services/predictions/prediction.service.js";
 import type { MatchSimulator } from "./services/simulator/simulator.service.js";
 
 export interface AppDependencies {
@@ -17,6 +24,11 @@ export interface AppDependencies {
   users: UserRepository;
   matches?: MatchRepository;
   simulator?: MatchSimulator;
+  predictions?: PredictionService;
+  chatRepo?: PrismaChatRepository;
+  chatRateLimiter?: ChatRateLimiter;
+  chatModerator?: ChatModerator;
+  eventBus?: EventBus;
   bcryptRounds?: number;
 }
 
@@ -53,6 +65,31 @@ export function createApp(deps: AppDependencies): Express {
         deps.simulator,
         requireAuth,
         requireRole("admin")
+      )
+    );
+  }
+  if (deps.predictions) {
+    app.use(
+      "/api/matches",
+      createPredictionRouter(deps.predictions, requireAuth)
+    );
+  }
+  if (
+    deps.matches &&
+    deps.chatRepo &&
+    deps.chatRateLimiter &&
+    deps.chatModerator &&
+    deps.eventBus
+  ) {
+    app.use(
+      "/api/matches",
+      createChatRouter(
+        deps.matches,
+        deps.chatRepo,
+        deps.chatRateLimiter,
+        deps.chatModerator,
+        deps.eventBus,
+        requireAuth
       )
     );
   }

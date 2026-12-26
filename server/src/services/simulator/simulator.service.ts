@@ -300,6 +300,8 @@ export class MatchSimulator {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private inFlight = false;
+  // Failover-safe cache: only reused when DB latestBall.seq matches cached.lastSeq.
+  private cycleCache: { cycle: number; lastSeq: number; balls: BallRecord[] } | null = null;
 
   constructor(
     private readonly matchRepo: MatchRepository,
@@ -367,7 +369,9 @@ export class MatchSimulator {
       let retryAfterMs = this.intervalMs;
 
       const locked = await this.matchRepo.withMatchLock(this.matchId, async (ctx) => {
-        const match = await ctx.getMatch();
+        // Single round-trip fetches match, latestBall, and DB-clock age.
+        const snap = await ctx.getSnapshot();
+        const match = snap.match;
         if (!match) return null;
         if (!options.force && !match.simulatorEnabled) {
           retryAfterMs = this.intervalMs;
@@ -376,7 +380,7 @@ export class MatchSimulator {
 
         // Multi-instance freshness guard using DB clock: skip if another instance emitted recently.
         if (!options.force) {
-          const ageMs = await ctx.getMsSinceLatestBall();
+          const ageMs = snap.msSinceLatestBall;
           if (ageMs !== null && ageMs < minGapMs) {
             // Wake right after interval expires so failover happens within ~intervalMs (< 3 s).
             retryAfterMs = Math.max(80, this.intervalMs - ageMs + 60);
@@ -384,10 +388,26 @@ export class MatchSimulator {
           }
         }
 
-        const latestBall = await ctx.getLatestBall();
-        const cycleBalls = latestBall
-          ? await ctx.getBallsForCycle(latestBall.cycle)
-          : [];
+        const latestBall = snap.latestBall;
+        let cycleBalls: BallRecord[];
+        if (!latestBall) {
+          cycleBalls = [];
+          this.cycleCache = null;
+        } else if (
+          this.cycleCache &&
+          this.cycleCache.cycle === latestBall.cycle &&
+          this.cycleCache.lastSeq === latestBall.seq
+        ) {
+          cycleBalls = this.cycleCache.balls;
+        } else {
+          // Cold start or another instance emitted the previous ball (failover): re-read from DB.
+          cycleBalls = await ctx.getBallsForCycle(latestBall.cycle);
+          this.cycleCache = {
+            cycle: latestBall.cycle,
+            lastSeq: latestBall.seq,
+            balls: cycleBalls,
+          };
+        }
 
         const crease = deriveNextCrease(match, latestBall, cycleBalls);
         const outcome = sampleDelivery(this.random);
@@ -427,6 +447,11 @@ export class MatchSimulator {
           latestBall && latestBall.cycle === crease.cycle
             ? [...cycleBalls, saved]
             : [saved];
+        this.cycleCache = {
+          cycle: crease.cycle,
+          lastSeq: saved.seq,
+          balls: updatedCycleBalls,
+        };
         const card = reduce(updatedCycleBalls, crease.cycle);
         const currentInn = card.current;
         const maxLegalBalls = match.oversPerInnings * BALLS_PER_OVER;

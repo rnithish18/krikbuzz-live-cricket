@@ -136,6 +136,7 @@ export class WsHub {
   private readonly wss = new WebSocketServer({ noServer: true });
   private readonly clients = new Set<ClientState>();
   private readonly byMatch = new Map<string, Set<ClientState>>();
+  private readonly matchBusUnsubs = new Map<string, () => void>();
   private readonly instanceId: string;
   private readonly heartbeatIntervalMs: number;
   private readonly fanRefreshIntervalMs: number;
@@ -270,7 +271,11 @@ export class WsHub {
     });
   }
 
-  private safeSendLive(client: ClientState, event: WsEvent): boolean {
+  private safeSendLive(
+    client: ClientState,
+    event: WsEvent,
+    preSerialized?: string
+  ): boolean {
     if (client.ws.readyState !== WebSocket.OPEN) {
       return false;
     }
@@ -288,8 +293,29 @@ export class WsHub {
     } else if (event.type === "fans") {
       this.lastKnownClusterFans.set(event.matchId, event.count);
     }
-    client.ws.send(JSON.stringify(event));
+    client.ws.send(preSerialized ?? JSON.stringify(event));
     return true;
+  }
+
+  private ensureMatchSubscription(matchId: string): void {
+    if (this.matchBusUnsubs.has(matchId)) return;
+    const unsub = this.eventBus.subscribe(matchId, (event) => {
+      const group = this.byMatch.get(matchId);
+      if (!group || group.size === 0) return;
+      if (event.type === "fans") {
+        this.lastKnownClusterFans.set(event.matchId, event.count);
+      }
+      // Serialize ONCE per event across all live clients subscribed to this match.
+      const serialized = JSON.stringify(event);
+      for (const c of [...group]) {
+        if (c.replaying) {
+          c.buffer.push(event);
+        } else {
+          this.safeSendLive(c, event, serialized);
+        }
+      }
+    });
+    this.matchBusUnsubs.set(matchId, unsub);
   }
 
   private async getSerializedReplayPage(
@@ -441,15 +467,7 @@ export class WsHub {
       unsubscribe: () => {},
     };
 
-    // 1. Subscribe & buffer live events BEFORE querying database to prevent missed balls.
-    client.unsubscribe = this.eventBus.subscribe(matchId, (event) => {
-      if (client.replaying) {
-        client.buffer.push(event);
-      } else {
-        this.safeSendLive(client, event);
-      }
-    });
-
+    // 1. Register client & shared match bus subscription BEFORE querying DB to prevent missed balls.
     this.clients.add(client);
     let set = this.byMatch.get(matchId);
     if (!set) {
@@ -457,6 +475,7 @@ export class WsHub {
       this.byMatch.set(matchId, set);
     }
     set.add(client);
+    this.ensureMatchSubscription(matchId);
 
     ws.on("pong", () => {
       client.isAlive = true;
@@ -613,6 +632,11 @@ export class WsHub {
       group.delete(client);
       if (group.size === 0) {
         this.byMatch.delete(client.matchId);
+        const unsubMatch = this.matchBusUnsubs.get(client.matchId);
+        if (unsubMatch) {
+          unsubMatch();
+          this.matchBusUnsubs.delete(client.matchId);
+        }
       }
       void this.publishFanCount(client.matchId);
     }
@@ -640,6 +664,10 @@ export class WsHub {
       this.clients.delete(client);
       client.unsubscribe();
     }
+    for (const unsub of this.matchBusUnsubs.values()) {
+      unsub();
+    }
+    this.matchBusUnsubs.clear();
     this.byMatch.clear();
     await Promise.all(
       matchIds.map((m) => this.eventBus.removeFanInstance(m, this.instanceId))

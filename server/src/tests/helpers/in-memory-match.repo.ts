@@ -132,6 +132,14 @@ export class InMemoryMatchRepository implements MatchRepository {
           if (!latest) return null;
           return Date.now() - new Date(latest.timestamp).getTime();
         },
+        getSnapshot: async () => {
+          const match = await this.getMatch(matchId);
+          const latestBall = await this.getLatestBall(matchId);
+          const msSinceLatestBall = latestBall
+            ? Date.now() - new Date(latestBall.timestamp).getTime()
+            : null;
+          return { match, latestBall, msSinceLatestBall };
+        },
         getBallsForCycle: (cycle) => this.getBallsForCycle(matchId, cycle),
         getMatch: () => this.getMatch(matchId),
         saveBallAndUpdateMatch: async (
