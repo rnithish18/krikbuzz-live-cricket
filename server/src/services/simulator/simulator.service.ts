@@ -298,6 +298,7 @@ export class MatchSimulator {
   private readonly random: () => number;
   private readonly onBallPersisted?: (ctx: SimulatorHookContext) => Promise<void> | void;
   private timer: NodeJS.Timeout | null = null;
+  private running = false;
   private inFlight = false;
 
   constructor(
@@ -312,44 +313,78 @@ export class MatchSimulator {
   }
 
   get isRunning(): boolean {
-    return this.timer !== null;
+    return this.running;
   }
 
-  start(): void {
-    if (this.timer) return;
-    this.timer = setInterval(() => {
-      void this.tick({ force: false }).catch((err) => {
-        console.error("[simulator] tick error:", err);
-      });
-    }, this.intervalMs);
+  private scheduleNext(delayMs: number): void {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      void this.loopStep();
+    }, Math.max(50, Math.round(delayMs)));
     this.timer.unref?.();
   }
 
+  private async loopStep(): Promise<void> {
+    if (!this.running) return;
+    try {
+      const outcome = await this.tickWithDelay({ force: false });
+      this.scheduleNext(outcome.nextDelayMs);
+    } catch (err) {
+      console.error("[simulator] tick error:", err);
+      this.scheduleNext(Math.min(500, this.intervalMs / 2));
+    }
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.scheduleNext(50);
+  }
+
   stop(): void {
+    this.running = false;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
   }
 
   async tick(options: { force?: boolean } = {}): Promise<BallWsEvent | null> {
-    if (this.inFlight && !options.force) return null;
+    const res = await this.tickWithDelay(options);
+    return res.event;
+  }
+
+  private async tickWithDelay(
+    options: { force?: boolean } = {}
+  ): Promise<{ event: BallWsEvent | null; nextDelayMs: number }> {
+    if (this.inFlight && !options.force) {
+      return { event: null, nextDelayMs: 200 };
+    }
     this.inFlight = true;
     try {
+      const minGapMs = this.intervalMs * 0.9;
+      let retryAfterMs = this.intervalMs;
+
       const locked = await this.matchRepo.withMatchLock(this.matchId, async (ctx) => {
         const match = await ctx.getMatch();
         if (!match) return null;
-        if (!options.force && !match.simulatorEnabled) return null;
+        if (!options.force && !match.simulatorEnabled) {
+          retryAfterMs = this.intervalMs;
+          return null;
+        }
 
-        const latestBall = await ctx.getLatestBall();
-        // Multi-instance freshness guard: skip if another instance emitted recently.
-        if (!options.force && latestBall) {
-          const ageMs = Date.now() - new Date(latestBall.timestamp).getTime();
-          if (ageMs < this.intervalMs * 0.85) {
+        // Multi-instance freshness guard using DB clock: skip if another instance emitted recently.
+        if (!options.force) {
+          const ageMs = await ctx.getMsSinceLatestBall();
+          if (ageMs !== null && ageMs < minGapMs) {
+            // Wake right after interval expires so failover happens within ~intervalMs (< 3 s).
+            retryAfterMs = Math.max(80, this.intervalMs - ageMs + 60);
             return null;
           }
         }
 
+        const latestBall = await ctx.getLatestBall();
         const cycleBalls = latestBall
           ? await ctx.getBallsForCycle(latestBall.cycle)
           : [];
@@ -418,13 +453,23 @@ export class MatchSimulator {
         };
       });
 
-      if (!locked.acquired || !locked.result) {
-        return null;
+      if (!locked.acquired) {
+        return { event: null, nextDelayMs: 250 };
+      }
+      if (!locked.result) {
+        return { event: null, nextDelayMs: retryAfterMs };
       }
 
       const event = toBallWsEvent(locked.result.ball);
-      // Transaction is committed; publish now.
-      await this.eventBus.publish(this.matchId, event);
+      // Transaction is committed; publish now. Log & continue if Redis is temporarily down.
+      try {
+        await this.eventBus.publish(this.matchId, event);
+      } catch (err) {
+        console.error(
+          `[simulator] publish failed for seq=${event.seq} (ball saved in DB; will backfill on reconnect):`,
+          err instanceof Error ? err.message : err
+        );
+      }
 
       if (this.onBallPersisted) {
         void Promise.resolve(
@@ -440,7 +485,7 @@ export class MatchSimulator {
         });
       }
 
-      return event;
+      return { event, nextDelayMs: this.intervalMs };
     } finally {
       this.inFlight = false;
     }

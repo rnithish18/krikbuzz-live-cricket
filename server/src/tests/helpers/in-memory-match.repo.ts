@@ -66,6 +66,22 @@ export class InMemoryMatchRepository implements MatchRepository {
       .map((b) => ({ ...b }));
   }
 
+  async getBallsSincePage(
+    matchId: string,
+    afterSeq: number,
+    limit: number
+  ): Promise<BallRecord[]> {
+    if (this.beforeGetBallsSinceHook && afterSeq <= 10) {
+      await this.beforeGetBallsSinceHook(matchId, afterSeq);
+    }
+    const list = this.ballsByMatch.get(matchId) ?? [];
+    return list
+      .filter((b) => b.seq > afterSeq)
+      .sort((a, b) => a.seq - b.seq)
+      .slice(0, limit)
+      .map((b) => ({ ...b }));
+  }
+
   async getBallsForCycle(matchId: string, cycle: number): Promise<BallRecord[]> {
     const list = this.ballsByMatch.get(matchId) ?? [];
     return list
@@ -111,6 +127,11 @@ export class InMemoryMatchRepository implements MatchRepository {
     try {
       const ctx: MatchLockContext = {
         getLatestBall: () => this.getLatestBall(matchId),
+        getMsSinceLatestBall: async () => {
+          const latest = await this.getLatestBall(matchId);
+          if (!latest) return null;
+          return Date.now() - new Date(latest.timestamp).getTime();
+        },
         getBallsForCycle: (cycle) => this.getBallsForCycle(matchId, cycle),
         getMatch: () => this.getMatch(matchId),
         saveBallAndUpdateMatch: async (

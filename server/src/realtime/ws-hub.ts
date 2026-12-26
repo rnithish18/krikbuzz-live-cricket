@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
@@ -9,8 +10,13 @@ import {
 import type { EventBus } from "./event-bus.js";
 
 export interface WsHubOptions {
+  instanceId?: string;
   heartbeatIntervalMs?: number;
+  fanRefreshIntervalMs?: number;
   maxBufferedBytes?: number;
+  replayDbPageSize?: number;
+  replayBatchSize?: number;
+  replayHighWaterBytes?: number;
 }
 
 interface ClientState {
@@ -18,13 +24,26 @@ interface ClientState {
   matchId: string;
   isAlive: boolean;
   replaying: boolean;
+  lastReplayProgressAt: number;
   buffer: WsEvent[];
   maxSentSeq: number;
   unsubscribe: () => void;
 }
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
-const DEFAULT_MAX_BUFFERED_BYTES = 1_048_576; // 1 MB backpressure limit
+const DEFAULT_FAN_REFRESH_MS = 10_000;
+const DEFAULT_MAX_BUFFERED_BYTES = 1_048_576; // 1 MB live slow-consumer limit
+const DEFAULT_REPLAY_DB_PAGE_SIZE = 500;
+const DEFAULT_REPLAY_BATCH_SIZE = 250;
+const DEFAULT_REPLAY_HIGH_WATER_BYTES = 256 * 1024; // 256 KB replay drain threshold
+const REPLAY_DRAIN_TIMEOUT_MS = 30_000;
+const REPLAY_PAGE_CACHE_TTL_MS = 2_000;
+const REPLAY_PAGE_CACHE_MAX_ENTRIES = 64;
+
+interface SerializedBallPage {
+  items: Array<{ seq: number; json: string }>;
+  expiresAt: number;
+}
 
 function parseSince(raw: string | null): number {
   if (!raw) return 0;
@@ -33,28 +52,128 @@ function parseSince(raw: string | null): number {
   return num;
 }
 
+function waitForSendFlush(ws: WebSocket, timeoutMs = REPLAY_DRAIN_TIMEOUT_MS): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (ws.readyState !== WebSocket.OPEN) {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.off("close", onClose);
+      ws.off("error", onClose);
+      resolve(ok);
+    };
+    const onClose = () => finish(false);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    ws.once("close", onClose);
+    ws.once("error", onClose);
+
+    // Passing empty frame isn't valid; flush via raw callback on last send or poll bufferedAmount.
+    const check = () => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        finish(false);
+        return;
+      }
+      if (ws.bufferedAmount <= DEFAULT_REPLAY_HIGH_WATER_BYTES) {
+        finish(true);
+        return;
+      }
+      setTimeout(check, 10);
+    };
+    check();
+  });
+}
+
+function sendReplayMessage(
+  ws: WebSocket,
+  payload: string,
+  highWaterBytes: number
+): Promise<boolean> {
+  if (ws.readyState !== WebSocket.OPEN) {
+    return Promise.resolve(false);
+  }
+  if (ws.bufferedAmount < highWaterBytes) {
+    return new Promise((resolve) => {
+      ws.send(payload, (err) => {
+        resolve(!err);
+      });
+    });
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.off("close", onClose);
+      ws.off("error", onClose);
+      resolve(ok);
+    };
+    const onClose = () => finish(false);
+    const timer = setTimeout(() => finish(false), REPLAY_DRAIN_TIMEOUT_MS);
+    ws.once("close", onClose);
+    ws.once("error", onClose);
+
+    ws.send(payload, (err) => {
+      if (err) {
+        finish(false);
+        return;
+      }
+      if (ws.bufferedAmount <= highWaterBytes) {
+        finish(true);
+        return;
+      }
+      void waitForSendFlush(ws).then(finish);
+    });
+  });
+}
+
 export class WsHub {
   private readonly wss = new WebSocketServer({ noServer: true });
   private readonly clients = new Set<ClientState>();
   private readonly byMatch = new Map<string, Set<ClientState>>();
+  private readonly instanceId: string;
   private readonly heartbeatIntervalMs: number;
+  private readonly fanRefreshIntervalMs: number;
   private readonly maxBufferedBytes: number;
+  private readonly replayDbPageSize: number;
+  private readonly replayBatchSize: number;
+  private readonly replayHighWaterBytes: number;
   private readonly onUpgradeBound: (
     req: IncomingMessage,
     socket: Duplex,
     head: Buffer
   ) => void;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private fanRefreshTimer: NodeJS.Timeout | null = null;
+  private unsubReconnect: (() => void) | null = null;
+  private backfilling = new Set<string>();
+  private lastKnownClusterFans = new Map<string, number>();
+  private replayPageCache = new Map<string, SerializedBallPage>();
+  private replayPageInFlight = new Map<string, Promise<Array<{ seq: number; json: string }>>>();
 
   constructor(
     private readonly matchRepo: MatchRepository,
     private readonly eventBus: EventBus,
     options: WsHubOptions = {}
   ) {
+    this.instanceId = options.instanceId ?? crypto.randomUUID();
     this.heartbeatIntervalMs =
       options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_MS;
+    this.fanRefreshIntervalMs =
+      options.fanRefreshIntervalMs ?? DEFAULT_FAN_REFRESH_MS;
     this.maxBufferedBytes =
       options.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
+    this.replayDbPageSize =
+      options.replayDbPageSize ?? DEFAULT_REPLAY_DB_PAGE_SIZE;
+    this.replayBatchSize =
+      options.replayBatchSize ?? DEFAULT_REPLAY_BATCH_SIZE;
+    this.replayHighWaterBytes =
+      options.replayHighWaterBytes ?? DEFAULT_REPLAY_HIGH_WATER_BYTES;
     this.onUpgradeBound = (req, socket, head) => {
       void this.handleUpgrade(req, socket, head);
     };
@@ -66,6 +185,17 @@ export class WsHub {
       this.runHeartbeat();
     }, this.heartbeatIntervalMs);
     this.heartbeatTimer.unref?.();
+
+    this.fanRefreshTimer = setInterval(() => {
+      for (const matchId of this.byMatch.keys()) {
+        void this.publishFanCount(matchId);
+      }
+    }, this.fanRefreshIntervalMs);
+    this.fanRefreshTimer.unref?.();
+
+    this.unsubReconnect = this.eventBus.onReconnect(() => {
+      void this.backfillAllMatches();
+    });
   }
 
   getFanCount(matchId: string): number {
@@ -73,9 +203,18 @@ export class WsHub {
   }
 
   private runHeartbeat(): void {
+    const now = Date.now();
     for (const client of [...this.clients]) {
       if (client.ws.readyState !== WebSocket.OPEN) {
         this.cleanupClient(client);
+        continue;
+      }
+      // Do NOT drop clients during active batched replay; wait for drain instead.
+      if (client.replaying) {
+        if (now - client.lastReplayProgressAt > REPLAY_DRAIN_TIMEOUT_MS * 2) {
+          client.ws.terminate();
+          this.cleanupClient(client);
+        }
         continue;
       }
       if (!client.isAlive) {
@@ -112,9 +251,16 @@ export class WsHub {
       return;
     }
 
-    const match = await this.matchRepo.getMatch(matchId);
-    if (!match) {
-      socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+    try {
+      const match = await this.matchRepo.getMatch(matchId);
+      if (!match) {
+        socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+    } catch (err) {
+      console.error("[ws] match lookup error:", err);
+      socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
       socket.destroy();
       return;
     }
@@ -124,12 +270,12 @@ export class WsHub {
     });
   }
 
-  private safeSend(client: ClientState, event: WsEvent): boolean {
+  private safeSendLive(client: ClientState, event: WsEvent): boolean {
     if (client.ws.readyState !== WebSocket.OPEN) {
       return false;
     }
     if (client.ws.bufferedAmount > this.maxBufferedBytes) {
-      // Drop clients that cannot keep up to protect server memory.
+      // Live slow-consumer backpressure drop (never triggered during replay).
       client.ws.terminate();
       this.cleanupClient(client);
       return false;
@@ -139,8 +285,143 @@ export class WsHub {
         return true;
       }
       client.maxSentSeq = event.seq;
+    } else if (event.type === "fans") {
+      this.lastKnownClusterFans.set(event.matchId, event.count);
     }
     client.ws.send(JSON.stringify(event));
+    return true;
+  }
+
+  private async getSerializedReplayPage(
+    matchId: string,
+    afterSeq: number,
+    limit: number
+  ): Promise<Array<{ seq: number; json: string }>> {
+    const key = `${matchId}:${afterSeq}:${limit}`;
+    const now = Date.now();
+    const cached = this.replayPageCache.get(key);
+    if (cached && cached.expiresAt > now && cached.items.length === limit) {
+      return cached.items;
+    }
+
+    const existing = this.replayPageInFlight.get(key);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      const page = await this.matchRepo.getBallsSincePage(matchId, afterSeq, limit);
+      const items = page.map((ball) => ({
+        seq: ball.seq,
+        json: JSON.stringify(toBallWsEvent(ball)),
+      }));
+      // Only cache full immutable pages so the tail page always sees brand-new balls.
+      if (items.length === limit) {
+        if (this.replayPageCache.size >= REPLAY_PAGE_CACHE_MAX_ENTRIES) {
+          const oldestKey = this.replayPageCache.keys().next().value;
+          if (oldestKey !== undefined) this.replayPageCache.delete(oldestKey);
+        }
+        this.replayPageCache.set(key, {
+          items,
+          expiresAt: Date.now() + REPLAY_PAGE_CACHE_TTL_MS,
+        });
+      }
+      return items;
+    })();
+
+    this.replayPageInFlight.set(key, promise);
+    try {
+      return await promise;
+    } finally {
+      this.replayPageInFlight.delete(key);
+    }
+  }
+
+  private async replayMissedToClient(
+    client: ClientState,
+    matchId: string,
+    afterSeq: number
+  ): Promise<boolean> {
+    let cursor = afterSeq;
+    let sentInBatch = 0;
+
+    while (true) {
+      const page = await this.getSerializedReplayPage(
+        matchId,
+        cursor,
+        this.replayDbPageSize
+      );
+      if (client.ws.readyState !== WebSocket.OPEN) {
+        this.cleanupClient(client);
+        return false;
+      }
+      if (page.length === 0) break;
+
+      for (const item of page) {
+        if (item.seq <= client.maxSentSeq) {
+          cursor = item.seq;
+          continue;
+        }
+        if (client.ws.readyState !== WebSocket.OPEN) {
+          this.cleanupClient(client);
+          return false;
+        }
+        // Only await kernel flush/drain when buffer crosses high-water mark.
+        if (client.ws.bufferedAmount >= this.replayHighWaterBytes) {
+          const ok = await sendReplayMessage(
+            client.ws,
+            item.json,
+            this.replayHighWaterBytes
+          );
+          if (!ok) {
+            this.cleanupClient(client);
+            return false;
+          }
+        } else {
+          client.ws.send(item.json);
+        }
+        client.maxSentSeq = item.seq;
+        client.isAlive = true;
+        client.lastReplayProgressAt = Date.now();
+        cursor = item.seq;
+        sentInBatch += 1;
+
+        if (sentInBatch >= this.replayBatchSize) {
+          sentInBatch = 0;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+
+      if (page.length < this.replayDbPageSize) break;
+    }
+
+    return true;
+  }
+
+  private async drainClientBuffer(client: ClientState): Promise<boolean> {
+    while (client.buffer.length > 0) {
+      const queued = client.buffer;
+      client.buffer = [];
+      for (const event of queued) {
+        if (event.type === "ball" && event.seq <= client.maxSentSeq) {
+          continue;
+        }
+        const ok = await sendReplayMessage(
+          client.ws,
+          JSON.stringify(event),
+          this.replayHighWaterBytes
+        );
+        if (!ok) {
+          this.cleanupClient(client);
+          return false;
+        }
+        if (event.type === "ball") {
+          client.maxSentSeq = event.seq;
+        } else if (event.type === "fans") {
+          this.lastKnownClusterFans.set(event.matchId, event.count);
+        }
+        client.isAlive = true;
+        client.lastReplayProgressAt = Date.now();
+      }
+    }
     return true;
   }
 
@@ -154,6 +435,7 @@ export class WsHub {
       matchId,
       isAlive: true,
       replaying: true,
+      lastReplayProgressAt: Date.now(),
       buffer: [],
       maxSentSeq: since,
       unsubscribe: () => {},
@@ -164,7 +446,7 @@ export class WsHub {
       if (client.replaying) {
         client.buffer.push(event);
       } else {
-        this.safeSend(client, event);
+        this.safeSendLive(client, event);
       }
     });
 
@@ -182,35 +464,25 @@ export class WsHub {
     ws.on("close", () => this.cleanupClient(client));
     ws.on("error", () => this.cleanupClient(client));
 
-    // Broadcast updated fan count locally (or via bus if desired).
-    this.broadcastLocalFans(matchId);
+    // Announce updated fan count (cluster-wide when Redis is active).
+    void this.publishFanCount(matchId);
 
     try {
-      // 2. Query all stored balls with seq > since, ascending.
-      const missed = await this.matchRepo.getBallsSince(matchId, since);
-      if (ws.readyState !== WebSocket.OPEN) {
-        this.cleanupClient(client);
-        return;
-      }
-
-      // 3. Replay missed balls in ascending order.
-      for (const ball of missed) {
-        if (!this.safeSend(client, toBallWsEvent(ball))) return;
-      }
+      // 2 & 3. Paginated, drain-aware replay of ALL missed balls (no cap, no 1 MB drop).
+      const replayed = await this.replayMissedToClient(client, matchId, since);
+      if (!replayed) return;
 
       // 4. Drain buffered live events in order, deduplicating by seq.
-      const queued = client.buffer;
-      client.buffer = [];
-      for (const event of queued) {
-        if (!this.safeSend(client, event)) return;
-      }
+      const drained = await this.drainClientBuffer(client);
+      if (!drained) return;
 
       client.replaying = false;
-      this.safeSend(client, {
-        type: "fans",
-        matchId,
-        count: this.getFanCount(matchId),
-      });
+      client.isAlive = true;
+
+      // Send current known fan count right away to this newly live client.
+      const count =
+        this.lastKnownClusterFans.get(matchId) ?? this.getFanCount(matchId);
+      this.safeSendLive(client, { type: "fans", matchId, count });
     } catch (err) {
       console.error("[ws] replay error:", err);
       ws.close(1011, "Replay failed");
@@ -218,17 +490,116 @@ export class WsHub {
     }
   }
 
-  private broadcastLocalFans(matchId: string): void {
+  /**
+   * Called after Redis reconnects so any balls persisted during the outage are
+   * backfilled from PostgreSQL to all live clients with zero gaps or duplicates.
+   */
+  async backfillAllMatches(): Promise<void> {
+    const matchIds = [...this.byMatch.keys()];
+    for (const matchId of matchIds) {
+      await this.backfillMatch(matchId);
+      await this.publishFanCount(matchId);
+    }
+  }
+
+  async backfillMatch(matchId: string): Promise<void> {
+    if (this.backfilling.has(matchId)) return;
+    const group = this.byMatch.get(matchId);
+    if (!group || group.size === 0) return;
+
+    const liveClients = [...group].filter((c) => !c.replaying);
+    if (liveClients.length === 0) return;
+
+    this.backfilling.add(matchId);
+    try {
+      let minSeq = Infinity;
+      for (const client of liveClients) {
+        client.replaying = true;
+        client.lastReplayProgressAt = Date.now();
+        if (client.maxSentSeq < minSeq) minSeq = client.maxSentSeq;
+      }
+
+      if (!Number.isFinite(minSeq)) return;
+
+      // Pull missed balls in bounded pages and fan out only balls newer than each client's maxSentSeq.
+      let cursor = minSeq;
+      while (true) {
+        const page = await this.matchRepo.getBallsSincePage(
+          matchId,
+          cursor,
+          this.replayDbPageSize
+        );
+        if (page.length === 0) break;
+
+        for (const ball of page) {
+          const payload = JSON.stringify(toBallWsEvent(ball));
+          for (const client of liveClients) {
+            if (
+              !this.clients.has(client) ||
+              client.ws.readyState !== WebSocket.OPEN
+            ) {
+              continue;
+            }
+            if (ball.seq <= client.maxSentSeq) continue;
+            const ok = await sendReplayMessage(
+              client.ws,
+              payload,
+              this.replayHighWaterBytes
+            );
+            if (!ok) {
+              this.cleanupClient(client);
+              continue;
+            }
+            client.maxSentSeq = ball.seq;
+            client.isAlive = true;
+            client.lastReplayProgressAt = Date.now();
+          }
+          cursor = ball.seq;
+        }
+
+        if (page.length < this.replayDbPageSize) break;
+      }
+
+      for (const client of liveClients) {
+        if (!this.clients.has(client)) continue;
+        const ok = await this.drainClientBuffer(client);
+        if (ok) {
+          client.replaying = false;
+          client.isAlive = true;
+        }
+      }
+    } catch (err) {
+      console.error(`[ws] backfill error for match=${matchId}:`, err);
+      for (const client of liveClients) {
+        if (this.clients.has(client)) {
+          client.replaying = false;
+        }
+      }
+    } finally {
+      this.backfilling.delete(matchId);
+    }
+  }
+
+  private async publishFanCount(matchId: string): Promise<void> {
+    const localCount = this.getFanCount(matchId);
+    const clusterTotal = await this.eventBus.reportFanCount(
+      matchId,
+      this.instanceId,
+      localCount
+    );
+    if (clusterTotal !== null) {
+      this.lastKnownClusterFans.set(matchId, clusterTotal);
+      return;
+    }
+
+    // Memory / Redis-temporarily-down fallback: broadcast local count only.
+    this.lastKnownClusterFans.set(matchId, localCount);
     const group = this.byMatch.get(matchId);
     if (!group) return;
-    const payload: WsEvent = {
-      type: "fans",
-      matchId,
-      count: group.size,
-    };
+    const payload: WsEvent = { type: "fans", matchId, count: localCount };
     for (const client of [...group]) {
       if (!client.replaying && client.ws.readyState === WebSocket.OPEN) {
-        this.safeSend(client, payload);
+        this.safeSendLive(client, payload);
       }
     }
   }
@@ -242,9 +613,8 @@ export class WsHub {
       group.delete(client);
       if (group.size === 0) {
         this.byMatch.delete(client.matchId);
-      } else {
-        this.broadcastLocalFans(client.matchId);
       }
+      void this.publishFanCount(client.matchId);
     }
   }
 
@@ -253,15 +623,31 @@ export class WsHub {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    if (this.fanRefreshTimer) {
+      clearInterval(this.fanRefreshTimer);
+      this.fanRefreshTimer = null;
+    }
+    if (this.unsubReconnect) {
+      this.unsubReconnect();
+      this.unsubReconnect = null;
+    }
     if (server) {
       server.off("upgrade", this.onUpgradeBound);
     }
+    const matchIds = [...this.byMatch.keys()];
     for (const client of [...this.clients]) {
       client.ws.close(1001, "Server shutting down");
-      this.cleanupClient(client);
+      this.clients.delete(client);
+      client.unsubscribe();
     }
+    this.byMatch.clear();
+    await Promise.all(
+      matchIds.map((m) => this.eventBus.removeFanInstance(m, this.instanceId))
+    );
     await new Promise<void>((resolve) => {
       this.wss.close(() => resolve());
     });
+    this.replayPageCache.clear();
+    this.replayPageInFlight.clear();
   }
 }

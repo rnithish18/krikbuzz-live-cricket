@@ -44,6 +44,8 @@ export interface NextMatchState {
 
 export interface MatchLockContext {
   getLatestBall(): Promise<BallRecord | null>;
+  /** Returns milliseconds elapsed since latest ball using DB clock (immune to host clock skew). */
+  getMsSinceLatestBall(): Promise<number | null>;
   getBallsForCycle(cycle: number): Promise<BallRecord[]>;
   getMatch(): Promise<MatchSummary | null>;
   saveBallAndUpdateMatch(
@@ -56,6 +58,11 @@ export interface MatchRepository {
   listMatches(): Promise<MatchSummary[]>;
   getMatch(id: string): Promise<MatchSummary | null>;
   getBallsSince(matchId: string, sinceSeq: number): Promise<BallRecord[]>;
+  getBallsSincePage(
+    matchId: string,
+    afterSeq: number,
+    limit: number
+  ): Promise<BallRecord[]>;
   getBallsForCycle(matchId: string, cycle: number): Promise<BallRecord[]>;
   getLatestBall(matchId: string): Promise<BallRecord | null>;
   setSimulatorEnabled(matchId: string, enabled: boolean): Promise<MatchSummary | null>;
@@ -159,6 +166,26 @@ export class PrismaMatchRepository implements MatchRepository {
     return rows.map((r) => toBallRecord(r, commMap.get(r.seq)));
   }
 
+  async getBallsSincePage(
+    matchId: string,
+    afterSeq: number,
+    limit: number
+  ): Promise<BallRecord[]> {
+    const rows = await this.prisma.ball.findMany({
+      where: { matchId, seq: { gt: afterSeq } },
+      orderBy: { seq: "asc" },
+      take: limit,
+    });
+    if (rows.length === 0) return [];
+
+    const seqs = rows.map((r) => r.seq);
+    const commentaries = await this.prisma.commentary.findMany({
+      where: { matchId, ballSeq: { in: seqs } },
+    });
+    const commMap = new Map(commentaries.map((c) => [c.ballSeq, c.content]));
+    return rows.map((r) => toBallRecord(r, commMap.get(r.seq)));
+  }
+
   async getBallsForCycle(matchId: string, cycle: number): Promise<BallRecord[]> {
     const rows = await this.prisma.ball.findMany({
       where: { matchId, cycle },
@@ -213,6 +240,17 @@ export class PrismaMatchRepository implements MatchRepository {
           });
           return row ? toBallRecord(row) : null;
         },
+        async getMsSinceLatestBall() {
+          const rows = await tx.$queryRaw<Array<{ age_ms: unknown }>>`
+            SELECT (EXTRACT(EPOCH FROM (NOW() - MAX("createdAt"))) * 1000)::double precision AS age_ms
+            FROM "balls"
+            WHERE "matchId" = ${matchId}
+          `;
+          const val = rows[0]?.age_ms;
+          if (val === null || val === undefined) return null;
+          const num = Number(val);
+          return Number.isFinite(num) ? num : null;
+        },
         async getBallsForCycle(cycle: number) {
           const rows = await tx.ball.findMany({
             where: { matchId, cycle },
@@ -260,6 +298,6 @@ export class PrismaMatchRepository implements MatchRepository {
 
       const result = await fn(ctx);
       return { acquired: true as const, result };
-    });
+    }, { timeout: 15_000 });
   }
 }

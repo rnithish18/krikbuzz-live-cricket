@@ -81,6 +81,11 @@ class SharedBroker {
         localSubs.set(handler, unsub);
         return unsub;
       },
+      isConnected: () => true,
+      onReconnect: () => () => {},
+      onDisconnect: () => () => {},
+      reportFanCount: async () => null,
+      removeFanInstance: async () => {},
       close: async () => {
         for (const unsub of localSubs.values()) unsub();
         localSubs.clear();

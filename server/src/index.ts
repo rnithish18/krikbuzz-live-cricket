@@ -18,11 +18,16 @@ async function main() {
   const prisma = getPrisma();
   const users = new PrismaUserRepository(prisma);
   const matches = new PrismaMatchRepository(prisma);
-  const eventBus = await createEventBus(config.REDIS_URL);
+  const eventBus = await createEventBus(config.REDIS_URL, config.NODE_ENV);
 
   const simulator = new MatchSimulator(matches, eventBus, {
     matchId: DEMO_MATCH_ID,
     intervalMs: config.SIMULATOR_INTERVAL_MS,
+    onBallPersisted: ({ event }) => {
+      console.log(
+        `[sim:${config.PORT}] emitted match=${event.matchId} seq=${event.seq} cycle=${event.cycle} inn=${event.innings} ov=${event.over}.${event.ballNumber}`
+      );
+    },
   });
 
   const app = createApp({ config, users, matches, simulator });
