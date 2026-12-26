@@ -6,12 +6,17 @@ import { createAuthMiddleware } from "./middleware/auth.middleware.js";
 import { errorHandler } from "./middleware/error.middleware.js";
 import { createAuthRouter } from "./routes/auth.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
+import { createMatchRouter } from "./routes/match.routes.js";
 import { AuthService } from "./services/auth/auth.service.js";
 import type { UserRepository } from "./services/auth/user.repository.js";
+import type { MatchRepository } from "./services/match/match.repository.js";
+import type { MatchSimulator } from "./services/simulator/simulator.service.js";
 
 export interface AppDependencies {
   config: AppConfig;
   users: UserRepository;
+  matches?: MatchRepository;
+  simulator?: MatchSimulator;
   bcryptRounds?: number;
 }
 
@@ -24,7 +29,10 @@ export function createApp(deps: AppDependencies): Express {
     bcryptRounds: deps.bcryptRounds,
   });
 
-  const { requireAuth } = createAuthMiddleware(authService, deps.users);
+  const { requireAuth, requireRole } = createAuthMiddleware(
+    authService,
+    deps.users
+  );
 
   app.use(helmet());
   app.use(
@@ -37,6 +45,17 @@ export function createApp(deps: AppDependencies): Express {
 
   app.use("/api", createHealthRouter());
   app.use("/api/auth", createAuthRouter(authService, requireAuth));
+  if (deps.matches && deps.simulator) {
+    app.use(
+      "/api/matches",
+      createMatchRouter(
+        deps.matches,
+        deps.simulator,
+        requireAuth,
+        requireRole("admin")
+      )
+    );
+  }
 
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found" });
