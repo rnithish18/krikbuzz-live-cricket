@@ -19,7 +19,7 @@ import {
   type NewBallData,
 } from "../match/match.repository.js";
 
-const TEAM_A_PLAYERS = [
+export const TEAM_A_PLAYERS = [
   "A. Rao",
   "K. Verma",
   "D. Nair",
@@ -33,7 +33,7 @@ const TEAM_A_PLAYERS = [
   "H. Bhandari",
 ] as const;
 
-const TEAM_B_PLAYERS = [
+export const TEAM_B_PLAYERS = [
   "R. Iyer",
   "A. Sharma",
   "J. Gill",
@@ -46,6 +46,11 @@ const TEAM_B_PLAYERS = [
   "G. Bhatia",
   "P. Das",
 ] as const;
+
+export const ALL_SIM_PLAYERS: readonly string[] = [
+  ...TEAM_A_PLAYERS,
+  ...TEAM_B_PLAYERS,
+];
 
 const DISMISSAL_OPTIONS: readonly DismissalType[] = [
   "CAUGHT",
@@ -72,6 +77,7 @@ export interface SimulatorHookContext {
   overCompleted: boolean;
   inningsCompleted: boolean;
   cycleCompleted: boolean;
+  completedCycleBalls: BallRecord[];
 }
 
 export interface SimulatorOptions {
@@ -475,6 +481,7 @@ export class MatchSimulator {
           overCompleted,
           inningsCompleted,
           cycleCompleted,
+          completedCycleBalls: inningsCompleted ? updatedCycleBalls : [],
         };
       });
 
@@ -485,7 +492,11 @@ export class MatchSimulator {
         return { event: null, nextDelayMs: retryAfterMs };
       }
 
-      const event = toBallWsEvent(locked.result.ball);
+      const b = locked.result.ball;
+      const event = toBallWsEvent({
+        ...b,
+        commentary: b.commentary ?? formatQuickTemplate(b),
+      });
       // Transaction is committed; publish now. Log & continue if Redis is temporarily down.
       try {
         await this.eventBus.publish(this.matchId, event);
@@ -504,6 +515,7 @@ export class MatchSimulator {
             overCompleted: locked.result.overCompleted,
             inningsCompleted: locked.result.inningsCompleted,
             cycleCompleted: locked.result.cycleCompleted,
+            completedCycleBalls: locked.result.completedCycleBalls,
           })
         ).catch((err) => {
           console.error("[simulator] post-ball hook failed:", err);
@@ -515,4 +527,20 @@ export class MatchSimulator {
       this.inFlight = false;
     }
   }
+}
+
+function formatQuickTemplate(ball: BallRecord): string {
+  const ov = `${ball.over}.${ball.ballNumber}`;
+  if (ball.isWicket) {
+    const how = (ball.dismissalType ?? "BOWLED").toLowerCase().replace("_", " ");
+    return `${ov} WICKET! ${ball.batter} is ${how}, bowled by ${ball.bowler}.`;
+  }
+  if (ball.extraType === "WIDE") return `${ov} Wide ball from ${ball.bowler}, ${ball.extraRuns} extra.`;
+  if (ball.extraType === "NO_BALL") return `${ov} No ball from ${ball.bowler}, ${ballTotalRuns(ball)} total runs.`;
+  if (ball.extraType === "BYE") return `${ov} ${ball.extraRuns} bye taken off ${ball.bowler}.`;
+  if (ball.extraType === "LEG_BYE") return `${ov} ${ball.extraRuns} leg bye against ${ball.bowler}.`;
+  if (ball.batterRuns === 6) return `${ov} SIX! ${ball.batter} launches ${ball.bowler} over the rope.`;
+  if (ball.batterRuns === 4) return `${ov} FOUR! ${ball.batter} sends ${ball.bowler} to the fence.`;
+  if (ball.batterRuns === 0) return `${ov} Dot ball from ${ball.bowler} to ${ball.batter}.`;
+  return `${ov} ${ball.batter} takes ${ball.batterRuns} off ${ball.bowler}.`;
 }

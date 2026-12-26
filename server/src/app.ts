@@ -5,11 +5,14 @@ import type { AppConfig } from "./config/env.js";
 import { createAuthMiddleware } from "./middleware/auth.middleware.js";
 import { errorHandler } from "./middleware/error.middleware.js";
 import type { EventBus } from "./realtime/event-bus.js";
+import { createAskRouter } from "./routes/ask.routes.js";
 import { createAuthRouter } from "./routes/auth.routes.js";
 import { createChatRouter } from "./routes/chat.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 import { createMatchRouter } from "./routes/match.routes.js";
 import { createPredictionRouter } from "./routes/prediction.routes.js";
+import type { AskService } from "./services/ai/ask.service.js";
+import type { SummaryService } from "./services/ai/summary.service.js";
 import { AuthService } from "./services/auth/auth.service.js";
 import type { UserRepository } from "./services/auth/user.repository.js";
 import type { PrismaChatRepository } from "./services/chat/chat.repository.js";
@@ -28,12 +31,15 @@ export interface AppDependencies {
   chatRepo?: PrismaChatRepository;
   chatRateLimiter?: ChatRateLimiter;
   chatModerator?: ChatModerator;
+  askService?: AskService;
+  summaryService?: SummaryService;
   eventBus?: EventBus;
   bcryptRounds?: number;
 }
 
 export function createApp(deps: AppDependencies): Express {
   const app = express();
+  app.set("trust proxy", 1);
 
   const authService = new AuthService(deps.users, {
     jwtSecret: deps.config.JWT_SECRET,
@@ -91,6 +97,12 @@ export function createApp(deps: AppDependencies): Express {
         deps.eventBus,
         requireAuth
       )
+    );
+  }
+  if (deps.matches && deps.askService) {
+    app.use(
+      "/api/matches",
+      createAskRouter(deps.matches, deps.askService, deps.summaryService)
     );
   }
 

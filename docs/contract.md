@@ -77,8 +77,9 @@ Valid `bucket` values: `"0-5"`, `"6-10"`, `"11+"`.
 - Overs start at `OVER_START = 1` (single shared constant).
 - Locks when the first delivery of that over is stored.
 - One prediction per `(userId, matchId, cycle, innings, over)` (DB unique constraint).
-- During a cycle's final over, accepts `innings: 1, over: OVER_START` for `cycle + 1`.
-- Scoring in one transaction after over completion: `10` exact, `3` adjacent bucket, `0` otherwise. Extras count toward actual over runs.
+- During innings 2 (including the cycle's final over and if innings 2 ends early via chase win or all out), `{ innings: 1, over: OVER_START }` targets `cycle + 1` with no simulator pause > 3 s.
+- Scoring in one transaction after over completion (`legalBalls >= 6`): `10` exact, `3` adjacent bucket, `0` otherwise. Extras count toward actual over runs.
+- Never-bowled overs (`0` balls) and partly-bowled overs (`1..5` legal balls) cut short when an innings ends early (chase won or all out) are transitioned to `status: "VOID"` (`0` points, excluded from `scoredCount` and `accuracyPct`), since bucket ranges assume a full 6-legal-ball over.
 - Duplicate or late -> `409`.
 
 ### `GET /api/matches/:id/leaderboard`

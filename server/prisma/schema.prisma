@@ -37,6 +37,7 @@ enum DismissalType {
 enum PredictionStatus {
   PENDING
   SCORED
+  VOID
 }
 
 enum CommentarySource {

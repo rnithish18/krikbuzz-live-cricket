@@ -203,6 +203,11 @@ export class WsHub {
     return this.byMatch.get(matchId)?.size ?? 0;
   }
 
+  hasConnectedFans(matchId: string): boolean {
+    if (this.getFanCount(matchId) > 0) return true;
+    return (this.lastKnownClusterFans.get(matchId) ?? 0) > 0;
+  }
+
   private runHeartbeat(): void {
     const now = Date.now();
     for (const client of [...this.clients]) {

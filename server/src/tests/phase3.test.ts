@@ -101,11 +101,16 @@ describe("Chat moderation (EN/TA/HI blocklist + LLM with 1.5s timeout)", () => {
 
   it("treats chat text strictly as data inside delimiters and blocks LLM-flagged text", async () => {
     let capturedUserPrompt = "";
-    const fakeLlm = vi.fn(async (req: { user: string; timeoutMs: number }) => {
-      capturedUserPrompt = req.user;
-      expect(req.timeoutMs).toBe(1500);
-      return { text: '{"flagged":true}', provider: "groq" as const, latencyMs: 42 };
-    });
+    const fakeLlm = Object.assign(
+      vi.fn(async (req: { user: string; timeoutMs: number }) => {
+        capturedUserPrompt = req.user;
+        expect(req.timeoutMs).toBe(1500);
+        return { text: '{"flagged":true}', provider: "groq" as const, latencyMs: 42 };
+      }),
+      {
+        getStats: () => ({ calls: 1, rateLimited429: 0, fallbacks: 0, errors: 0, cooldownUntil: { groq: 0, gemini: 0 } }),
+      }
+    );
 
     const mod = new ChatModerator(fakeLlm, 1500);
     const res = await mod.moderate(
@@ -122,7 +127,9 @@ describe("Chat moderation (EN/TA/HI blocklist + LLM with 1.5s timeout)", () => {
   });
 
   it("never calls LLM when local blocklist already rejects", async () => {
-    const fakeLlm = vi.fn();
+    const fakeLlm = Object.assign(vi.fn(), {
+      getStats: () => ({ calls: 0, rateLimited429: 0, fallbacks: 0, errors: 0, cooldownUntil: { groq: 0, gemini: 0 } }),
+    });
     const mod = new ChatModerator(fakeLlm, 1500);
     const res = await mod.moderate("bhenchod");
     expect(res.allowed).toBe(false);

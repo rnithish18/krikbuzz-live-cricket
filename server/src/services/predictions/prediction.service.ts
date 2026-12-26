@@ -31,7 +31,7 @@ export interface PredictionView {
   bucket: PredictionBucket;
   points: number;
   actualRuns: number | null;
-  status: "PENDING" | "SCORED";
+  status: "PENDING" | "SCORED" | "VOID";
   createdAt: string;
   scoredAt: string | null;
 }
@@ -49,6 +49,7 @@ export interface LeaderboardEntry {
 
 export interface OverScoreResult {
   scoredCount: number;
+  voidedCount: number;
   actualRuns: number;
   actualBucket: PredictionBucket | null;
 }
@@ -72,7 +73,7 @@ function toView(row: {
   bucket: string;
   points: number;
   actualRuns: number | null;
-  status: "PENDING" | "SCORED";
+  status: "PENDING" | "SCORED" | "VOID";
   createdAt: Date;
   scoredAt: Date | null;
 }): PredictionView {
@@ -133,24 +134,18 @@ export class PredictionService {
           const currentInnings = latestBall?.innings ?? match.currentInnings;
           const currentOver = latestBall?.over ?? OVER_START;
 
-          // Final over of a cycle: accept innings 1, over OVER_START for next cycle.
-          const inFinalOverOfCycle =
-            latestBall !== null &&
-            currentInnings === 2 &&
-            currentOver === match.oversPerInnings;
-
+          // During innings 2 (whether final over or ending early via chase win / all out),
+          // predicting innings 1, over OVER_START always targets the next cycle (currentCycle + 1).
           let targetCycle = currentCycle;
           if (
-            inFinalOverOfCycle &&
+            latestBall !== null &&
+            currentInnings === 2 &&
             input.innings === 1 &&
             input.over === OVER_START
           ) {
             targetCycle = currentCycle + 1;
-          } else {
-            // Reject predictions for past innings within the same cycle.
-            if (input.innings < currentInnings) {
-              throw new PredictionError("Over is already locked", 409);
-            }
+          } else if (input.innings < currentInnings) {
+            throw new PredictionError("Over is already locked", 409);
           }
 
           // Lock rule: over locks as soon as its first delivery is stored in PostgreSQL.
@@ -216,8 +211,11 @@ export class PredictionService {
   }
 
   /**
-   * Idempotently scores all PENDING predictions for a completed over in one DB transaction.
-   * Extras count toward actual over runs.
+   * Idempotently scores or voids all PENDING predictions for an over in one DB transaction.
+   * Rules:
+   * - Full over (legalBalls >= 6): SCORED (10 exact, 3 adjacent, 0 miss; extras count).
+   * - Never-bowled over (0 balls) after innings completed / advanced: VOID (0 pts, excluded from accuracy).
+   * - Partly-bowled over (1..5 legal balls) cut short when innings ends early (chase/all out): VOID.
    */
   async scoreCompletedOver(
     matchId: string,
@@ -231,58 +229,91 @@ export class PredictionService {
           where: { matchId, cycle, innings, over },
           orderBy: { seq: "asc" },
         });
-        if (overBalls.length === 0) {
-          return { scoredCount: 0, actualRuns: 0, actualBucket: null };
-        }
 
         const legalBalls = overBalls.filter((b) => b.isLegal).length;
-        let isComplete = legalBalls >= BALLS_PER_OVER;
 
-        if (!isComplete) {
-          // Check if a ball exists in a later over/innings/cycle (over closed early e.g. all out or chase).
-          const lastOverSeq = overBalls[overBalls.length - 1]!.seq;
-          const laterBall = await tx.ball.findFirst({
-            where: { matchId, seq: { gt: lastOverSeq } },
-            select: { cycle: true, innings: true, over: true },
-          });
-          if (
-            laterBall &&
-            (laterBall.cycle > cycle ||
-              laterBall.innings > innings ||
-              laterBall.over > over)
-          ) {
-            isComplete = true;
-          }
-        }
+        // Check whether the innings/cycle has already moved past this innings.
+        const laterInningsOrCycleBall = await tx.ball.findFirst({
+          where: {
+            matchId,
+            OR: [
+              { cycle: { gt: cycle } },
+              { cycle, innings: { gt: innings } },
+            ],
+          },
+          select: { id: true },
+        });
 
-        if (!isComplete) {
-          // Check if innings itself finished on this over (all out or target chased).
+        let inningsEnded = laterInningsOrCycleBall !== null;
+        if (!inningsEnded) {
           const innBalls = await tx.ball.findMany({
             where: { matchId, cycle, innings },
             select: { batterRuns: true, extraRuns: true, isWicket: true },
           });
-          const wickets = innBalls.filter((b) => b.isWicket).length;
-          if (wickets >= MAX_WICKETS) {
-            isComplete = true;
-          } else if (innings === 2) {
-            const inn1Agg = await tx.ball.aggregate({
-              where: { matchId, cycle, innings: 1 },
-              _sum: { batterRuns: true, extraRuns: true },
-            });
-            const inn1Runs =
-              (inn1Agg._sum.batterRuns ?? 0) + (inn1Agg._sum.extraRuns ?? 0);
-            const inn2Runs = innBalls.reduce(
-              (sum, b) => sum + b.batterRuns + b.extraRuns,
-              0
-            );
-            if (inn2Runs > inn1Runs) isComplete = true;
+          if (innBalls.length > 0) {
+            const wickets = innBalls.filter((b) => b.isWicket).length;
+            if (wickets >= MAX_WICKETS) {
+              inningsEnded = true;
+            } else if (innings === 2) {
+              const inn1Agg = await tx.ball.aggregate({
+                where: { matchId, cycle, innings: 1 },
+                _sum: { batterRuns: true, extraRuns: true },
+              });
+              const inn1Runs =
+                (inn1Agg._sum.batterRuns ?? 0) + (inn1Agg._sum.extraRuns ?? 0);
+              const inn2Runs = innBalls.reduce(
+                (sum, b) => sum + b.batterRuns + b.extraRuns,
+                0
+              );
+              if (inn2Runs > inn1Runs) inningsEnded = true;
+            }
           }
         }
 
-        if (!isComplete) {
-          return { scoredCount: 0, actualRuns: 0, actualBucket: null };
+        // Case 1: Never-bowled over after innings ended -> VOID.
+        if (overBalls.length === 0) {
+          if (!inningsEnded) {
+            return { scoredCount: 0, voidedCount: 0, actualRuns: 0, actualBucket: null };
+          }
+          const voided = await tx.prediction.updateMany({
+            where: { matchId, cycle, innings, over, status: "PENDING" },
+            data: { status: "VOID", points: 0, actualRuns: null, scoredAt: new Date() },
+          });
+          return {
+            scoredCount: 0,
+            voidedCount: voided.count,
+            actualRuns: 0,
+            actualBucket: null,
+          };
         }
 
+        // Case 2: Partly-bowled over (1..5 legal balls) ended early -> VOID.
+        if (legalBalls < BALLS_PER_OVER) {
+          const laterOverBall = await tx.ball.findFirst({
+            where: { matchId, cycle, innings, over: { gt: over } },
+            select: { id: true },
+          });
+          if (!inningsEnded && !laterOverBall) {
+            // Over is still in progress.
+            return { scoredCount: 0, voidedCount: 0, actualRuns: 0, actualBucket: null };
+          }
+          const actualRuns = overBalls.reduce(
+            (sum, b) => sum + b.batterRuns + b.extraRuns,
+            0
+          );
+          const voided = await tx.prediction.updateMany({
+            where: { matchId, cycle, innings, over, status: "PENDING" },
+            data: { status: "VOID", points: 0, actualRuns, scoredAt: new Date() },
+          });
+          return {
+            scoredCount: 0,
+            voidedCount: voided.count,
+            actualRuns,
+            actualBucket: null,
+          };
+        }
+
+        // Case 3: Full over (legalBalls >= 6) -> SCORED (extras count).
         const actualRuns = overBalls.reduce(
           (sum, b) => sum + b.batterRuns + b.extraRuns,
           0
@@ -294,7 +325,7 @@ export class PredictionService {
           select: { id: true, bucket: true },
         });
         if (pending.length === 0) {
-          return { scoredCount: 0, actualRuns, actualBucket };
+          return { scoredCount: 0, voidedCount: 0, actualRuns, actualBucket };
         }
 
         const scoredAt = new Date();
@@ -304,7 +335,6 @@ export class PredictionService {
             p.bucket as PredictionBucket,
             actualRuns
           );
-          // Conditional updateMany ensures idempotency even under concurrent scorers.
           const upd = await tx.prediction.updateMany({
             where: { id: p.id, status: "PENDING" },
             data: {
@@ -317,7 +347,7 @@ export class PredictionService {
           scoredCount += upd.count;
         }
 
-        return { scoredCount, actualRuns, actualBucket };
+        return { scoredCount, voidedCount: 0, actualRuns, actualBucket };
       },
       { timeout: 10_000 }
     );
@@ -345,8 +375,8 @@ export class PredictionService {
   }
 
   /**
-   * Scans PENDING predictions and scores any whose over has already completed
-   * (recovers after restart or simulator failover).
+   * Scans PENDING predictions and scores completed overs OR voids never-bowled/partly-bowled overs
+   * from completed innings (recovers after restart or failover).
    */
   async recoverUnscoredPredictions(matchId: string): Promise<number> {
     const groups = await this.prisma.prediction.findMany({
@@ -355,7 +385,7 @@ export class PredictionService {
       select: { cycle: true, innings: true, over: true },
     });
 
-    let totalScored = 0;
+    let totalResolved = 0;
     for (const g of groups) {
       const res = await this.scoreCompletedOver(
         matchId,
@@ -363,9 +393,9 @@ export class PredictionService {
         g.innings,
         g.over
       );
-      totalScored += res.scoredCount;
+      totalResolved += res.scoredCount + res.voidedCount;
     }
-    return totalScored;
+    return totalResolved;
   }
 
   async getLeaderboard(matchId: string): Promise<LeaderboardEntry[]> {
@@ -374,6 +404,7 @@ export class PredictionService {
       throw new PredictionError("Match not found", 404);
     }
 
+    // Only SCORED predictions contribute points and accuracy; VOID predictions are excluded.
     const rows = await this.prisma.prediction.findMany({
       where: { matchId, status: "SCORED" },
       include: { user: { select: { id: true, name: true } } },

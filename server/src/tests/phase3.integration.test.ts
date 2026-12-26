@@ -74,13 +74,18 @@ describeLive("Phase 3 real PostgreSQL + Redis two-instance integration", () => {
     rlB = await HybridChatRateLimiter.create(REDIS_URL!, 5, 10_000);
 
     // Use deterministic mock LLM inside CI/integration tests so tests never flake on external quota.
-    const testLlm = vi.fn(async () => {
-      if (mockedLlmFlagNext) {
-        mockedLlmFlagNext = false;
-        return { text: '{"flagged":true}', provider: "groq" as const, latencyMs: 12 };
+    const testLlm = Object.assign(
+      vi.fn(async () => {
+        if (mockedLlmFlagNext) {
+          mockedLlmFlagNext = false;
+          return { text: '{"flagged":true}', provider: "groq" as const, latencyMs: 12 };
+        }
+        return { text: '{"flagged":false}', provider: "groq" as const, latencyMs: 12 };
+      }),
+      {
+        getStats: () => ({ calls: 0, rateLimited429: 0, fallbacks: 0, errors: 0, cooldownUntil: { groq: 0, gemini: 0 } }),
       }
-      return { text: '{"flagged":false}', provider: "groq" as const, latencyMs: 12 };
-    });
+    );
     const moderator = new ChatModerator(testLlm, 1500);
     void createLlmClient;
 
