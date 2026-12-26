@@ -15,6 +15,7 @@
     "dev:server": "npm run dev --workspace=server",
     "dev:client": "npm run dev --workspace=client",
     "start": "npm run start --workspace=server",
+    "start:render": "npm run db:migrate:deploy --workspace=server && npm run db:seed --workspace=server && npm run start --workspace=server",
     "typecheck": "npm run typecheck --workspace=shared && npm run typecheck --workspace=server && npm run typecheck --workspace=client",
     "test": "npm run test --workspace=server",
     "db:generate": "npm run db:generate --workspace=server",

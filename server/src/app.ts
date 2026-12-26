@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
@@ -22,6 +25,9 @@ import type { MatchRepository } from "./services/match/match.repository.js";
 import type { PredictionService } from "./services/predictions/prediction.service.js";
 import type { MatchSimulator } from "./services/simulator/simulator.service.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_CLIENT_DIST = path.resolve(__dirname, "../../client/dist");
+
 export interface AppDependencies {
   config: AppConfig;
   users: UserRepository;
@@ -35,11 +41,14 @@ export interface AppDependencies {
   summaryService?: SummaryService;
   eventBus?: EventBus;
   bcryptRounds?: number;
+  clientDistDir?: string;
 }
 
 export function createApp(deps: AppDependencies): Express {
   const app = express();
-  app.set("trust proxy", 1);
+  // Configure proxy hop count so req.ip matches real client IP behind Render's reverse proxy
+  // without trusting client-spoofed X-Forwarded-For prefixes.
+  app.set("trust proxy", deps.config.TRUST_PROXY);
 
   const authService = new AuthService(deps.users, {
     jwtSecret: deps.config.JWT_SECRET,
@@ -52,7 +61,22 @@ export function createApp(deps: AppDependencies): Express {
     deps.users
   );
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+          fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+          imgSrc: ["'self'", "data:", "blob:"],
+          connectSrc: ["'self'", "ws:", "wss:"],
+          workerSrc: ["'self'", "blob:"],
+          manifestSrc: ["'self'"],
+        },
+      },
+    })
+  );
   app.use(
     cors({
       origin: deps.config.CORS_ORIGIN.split(",").map((o) => o.trim()),
@@ -109,6 +133,15 @@ export function createApp(deps: AppDependencies): Express {
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found" });
   });
+
+  // Serve built client SPA from the same Render web service when client/dist exists.
+  const clientDist = deps.clientDistDir ?? DEFAULT_CLIENT_DIST;
+  if (fs.existsSync(clientDist)) {
+    app.use(express.static(clientDist, { maxAge: "1h", index: "index.html" }));
+    app.get(/^(?!\/api(?:\/|$)|\/ws(?:\/|$)).*/, (_req, res) => {
+      res.sendFile(path.join(clientDist, "index.html"));
+    });
+  }
 
   app.use(errorHandler);
   return app;

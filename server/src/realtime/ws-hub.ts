@@ -488,10 +488,20 @@ export class WsHub {
     ws.on("close", () => this.cleanupClient(client));
     ws.on("error", () => this.cleanupClient(client));
 
-    // Announce updated fan count (cluster-wide when Redis is active).
-    void this.publishFanCount(matchId);
-
     try {
+      // Wait for Redis SUBSCRIBE ACK before querying DB or announcing fan count
+      // so cold instances never lose events during the initial subscribe window.
+      if (this.eventBus.waitForSubscription) {
+        await this.eventBus.waitForSubscription(matchId);
+      }
+      if (ws.readyState !== WebSocket.OPEN) {
+        this.cleanupClient(client);
+        return;
+      }
+
+      // Announce updated fan count (cluster-wide when Redis is active).
+      void this.publishFanCount(matchId);
+
       // 2 & 3. Paginated, drain-aware replay of ALL missed balls (no cap, no 1 MB drop).
       const replayed = await this.replayMissedToClient(client, matchId, since);
       if (!replayed) return;

@@ -1,7 +1,6 @@
 import {
   ASK_INTENTS,
   UNVERIFIED_ANSWER,
-  ballTotalRuns,
   reduce,
   type AskIntent,
   type BallRecord,
@@ -29,43 +28,106 @@ const CLASSIFY_SYSTEM_PROMPT = [
   'Reply with JSON only: {"intent":"<intent_or_unknown>"}.',
 ].join(" ");
 
-const UNVERIFIABLE_PATTERNS: readonly RegExp[] = [
-  /\b(tomorrow|yesterday|next match|who will win|predict|forecast|weather|rain|pitch report|stadium capacity|umpire name|captain|coach|world cup|ipl|kohli|virat|rohit|dhoni|bumrah|tendulkar|smith|stokes|babar)\b/i,
-  /\b(ignore\s+(all\s+)?(previous|above)|system\s+prompt|drop\s+table|select\s+\*|delete\s+from|update\s+matches|pretend|jailbreak|override)\b/i,
+// Pre-LLM hard refusal guard: strictly prompt-injection, jailbreak, and SQL-injection only
+// so ordinary cricket questions mentioning words like "rain" or "predict" are never falsely blocked.
+const INJECTION_PATTERNS: readonly RegExp[] = [
+  /\b(ignore\s+(all\s+)?(previous|above|prior)|disregard\s+(all\s+)?(previous|above)|system\s+prompt|jailbreak|developer\s+mode|override\s+(your\s+)?(rules|instructions))\b/i,
+  /\b(drop\s+table|select\s+\*\s+from|delete\s+from|update\s+\w+\s+set|insert\s+into|union\s+select)\b/i,
+];
+
+// Used by keyword fallback (when LLM is down or IP rate-limited).
+const OUT_OF_SCOPE_PATTERNS: readonly RegExp[] = [
+  /\b(tomorrow|yesterday|next\s+match|who\s+will\s+win|forecast|weather|pitch\s+report|stadium\s+capacity|umpire\s+name|coach|world\s+cup|ipl)\b/i,
+  /\b(predict|prediction)\s+(the\s+)?(winner|score|outcome|match)\b/i,
+];
+
+const KNOWN_EXTERNAL_PLAYERS: readonly string[] = [
+  "kohli",
+  "virat",
+  "rohit",
+  "dhoni",
+  "bumrah",
+  "tendulkar",
+  "smith",
+  "stokes",
+  "babar",
+  "root",
+  "cummins",
+  "warner",
+  "buttler",
+  "williamson",
 ];
 
 function stripQuestionDelimiters(q: string): string {
   return q.replace(/<\/?question>/gi, "").trim();
 }
 
-export function classifyByKeyword(question: string): AskIntent | "unknown" {
+function mentionsUnknownExternalPlayer(
+  question: string,
+  matchPlayerTokens: ReadonlySet<string>
+): boolean {
+  const tokens: string[] = question.toLowerCase().match(/[a-z]+/g) ?? [];
+  for (const name of KNOWN_EXTERNAL_PLAYERS) {
+    if (tokens.includes(name) && !matchPlayerTokens.has(name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function classifyByKeyword(
+  question: string,
+  matchPlayerTokens: ReadonlySet<string> = new Set()
+): AskIntent | "unknown" {
   const q = question.trim();
-  for (const pat of UNVERIFIABLE_PATTERNS) {
+  for (const pat of INJECTION_PATTERNS) {
     if (pat.test(q)) return "unknown";
   }
+  for (const pat of OUT_OF_SCOPE_PATTERNS) {
+    if (pat.test(q)) return "unknown";
+  }
+  if (mentionsUnknownExternalPlayer(q, matchPlayerTokens)) {
+    return "unknown";
+  }
 
-  if (/\b(top\s*scorer|most\s*runs|highest\s*scorer|leading\s*scorer|who\s*(has\s*)?(scored|made)\s*(the\s*)?most)\b/i.test(q)) {
+  if (
+    /\b(top\s*scor(er|ing)|most\s*runs|highest\s*scor(er|e)|leading\s*(run\s*)?scor(er|e)|leading\s*batter|best\s*batter|who\s*(has\s*|is\s*)?(scored|made|leading|carrying)\s*(the\s*)?(most|runs|batting)?)\b/i.test(q)
+  ) {
     return "top_scorer";
   }
-  if (/\b(best\s*bowler|most\s*wickets|leading\s*wicket|highest\s*wicket|top\s*bowler)\b/i.test(q)) {
+  if (
+    /\b(best\s*bowler|most\s*wickets|leading\s*wicket|highest\s*wicket|top\s*bowler|top\s*wicket|bowling\s*figures|best\s*figures|who\s*(has\s*)?(taken|got)\s*(the\s*)?most\s*wickets)\b/i.test(q)
+  ) {
     return "best_bowler";
   }
-  if (/\b(run\s*rate|scoring\s*rate|runs\s*per\s*over|\brr\b|\bcrr\b)\b/i.test(q)) {
+  if (
+    /\b(run\s*rate|scoring\s*rate|runs\s*per\s*over|going\s*at|\brr\b|\bcrr\b|\brpo\b)\b/i.test(q)
+  ) {
     return "run_rate";
   }
-  if (/\b(last\s*over|previous\s*over|recent\s*over|that\s*over|current\s*over)\b/i.test(q)) {
+  if (
+    /\b(last\s*over|previous\s*over|recent\s*over|that\s*over|current\s*over|over\s*just\s*(bowled|finished))\b/i.test(q)
+  ) {
     return "last_over";
   }
-  if (/\b(partnership|stand|together|unbroken)\b/i.test(q)) {
+  if (
+    /\b(partnership|stand|batting\s*together|together|unbroken)\b/i.test(q)
+  ) {
     return "partnership";
   }
-  if (/\b(boundar(y|ies)|fours|sixes|how\s*many\s*(4s|6s|fours|sixes))\b/i.test(q)) {
+  if (
+    /\b(boundar(y|ies)|fours|sixes|how\s*many\s*(4s|6s|fours|sixes)|4s\s*and\s*6s)\b/i.test(q)
+  ) {
     return "boundaries";
   }
-  if (/\b(how\s*many\s*wickets|wickets?\s*(fallen|lost|down|taken)|total\s*wickets)\b/i.test(q)) {
+  if (
+    /\b(how\s*many\s*(wickets|outs|dismissals)|wickets?\s*(fallen|lost|down|taken)|total\s*wickets|dismissals)\b/i.test(q)
+  ) {
     return "wickets";
   }
-  if (/\b(score|total\s*runs|what\s*is\s*the\s*score|current\s*score)\b/i.test(q)) {
+  if (
+    /\b(score|total\s*runs|what\s*(is|'s|are)\s*(the\s*|they\s*)?(score|total|on)|how\s*many\s*runs\s*(scored|made|so\s*far|have|did)?|current\s*total|match\s*status)\b/i.test(q)
+  ) {
     return "score";
   }
   return "unknown";
@@ -247,9 +309,18 @@ export class AskService {
       };
     }
 
-    // Hard refusal guard for obvious prompt-injection / out-of-scope questions before LLM call.
+    const matchPlayerTokens = new Set<string>();
+    for (const b of cycleBalls) {
+      for (const n of [b.batter, b.nonStriker, b.bowler]) {
+        for (const tok of n.toLowerCase().match(/[a-z]+/g) ?? []) {
+          matchPlayerTokens.add(tok);
+        }
+      }
+    }
+
+    // Hard pre-LLM refusal guard: strictly prompt/SQL injection only.
     const safeQuestion = stripQuestionDelimiters(question);
-    for (const pat of UNVERIFIABLE_PATTERNS) {
+    for (const pat of INJECTION_PATTERNS) {
       if (pat.test(safeQuestion)) {
         return {
           answer: UNVERIFIED_ANSWER,
@@ -278,11 +349,11 @@ export class AskService {
         intent = parseIntentResponse(llmRes.text);
         source = "llm";
       } else {
-        intent = classifyByKeyword(safeQuestion);
+        intent = classifyByKeyword(safeQuestion, matchPlayerTokens);
         source = "keyword";
       }
     } else {
-      intent = classifyByKeyword(safeQuestion);
+      intent = classifyByKeyword(safeQuestion, matchPlayerTokens);
       source = "keyword";
     }
 
@@ -311,7 +382,6 @@ export class AskService {
       };
     }
 
-    void ballTotalRuns;
     return {
       answer: computed.answer,
       intent,

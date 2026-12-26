@@ -9,6 +9,8 @@ export interface EventBus {
   isConnected(): boolean;
   publish(matchId: string, event: WsEvent): Promise<void>;
   subscribe(matchId: string, handler: EventHandler): () => void;
+  /** Optional readiness barrier so callers can await Redis SUBSCRIBE ACK before DB replay. */
+  waitForSubscription?(matchId: string): Promise<void>;
   onReconnect(handler: LifecycleHandler): () => void;
   onDisconnect(handler: LifecycleHandler): () => void;
   /**
@@ -91,6 +93,7 @@ export class RedisEventBus implements EventBus {
   readonly mode = "redis" as const;
   private readonly listeners = new Map<string, Set<EventHandler>>();
   private readonly subscribedChannels = new Set<string>();
+  private readonly channelReady = new Map<string, Promise<void>>();
   private readonly reconnectHandlers = new Set<LifecycleHandler>();
   private readonly disconnectHandlers = new Set<LifecycleHandler>();
   private subConnected = true;
@@ -241,9 +244,13 @@ export class RedisEventBus implements EventBus {
     if (!this.subscribedChannels.has(channel)) {
       this.subscribedChannels.add(channel);
       if (this.subConnected) {
-        void this.sub.subscribe(channel).catch((err) => {
-          console.error("[redis-bus] subscribe error:", err.message);
-        });
+        const ready = this.sub
+          .subscribe(channel)
+          .then(() => undefined)
+          .catch((err) => {
+            console.error("[redis-bus] subscribe error:", err.message);
+          });
+        this.channelReady.set(channel, ready);
       }
     }
 
@@ -254,11 +261,18 @@ export class RedisEventBus implements EventBus {
       if (current.size === 0) {
         this.listeners.delete(matchId);
         this.subscribedChannels.delete(channel);
+        this.channelReady.delete(channel);
         if (this.subConnected) {
           void this.sub.unsubscribe(channel).catch(() => {});
         }
       }
     };
+  }
+
+  async waitForSubscription(matchId: string): Promise<void> {
+    const channel = `${CHANNEL_PREFIX}${matchId}`;
+    const ready = this.channelReady.get(channel);
+    if (ready) await ready;
   }
 
   private async computeAndBroadcastFanSum(matchId: string): Promise<number> {
