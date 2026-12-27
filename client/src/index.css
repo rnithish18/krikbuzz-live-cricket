@@ -1,16 +1,16 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg: #090b0e;
-  --color-surface: #11151a;
-  --color-card: #171c22;
-  --color-elevated: #202730;
-  --color-border: #2a323b;
+  --color-bg: #080a0d;
+  --color-surface: #10141a;
+  --color-card: #151b22;
+  --color-elevated: #1d252e;
+  --color-border: #29333e;
   --color-lime: #c5f45b;
   --color-orange: #ff7438;
   --color-ink: #f5f7fa;
   --color-secondary: #929ba7;
-  --color-muted: #65707d;
+  --color-muted: #667382;
   --font-heading: "Space Grotesk", "Inter", sans-serif;
   --font-display: "Barlow Condensed", "Arial Narrow", "Impact", sans-serif;
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
@@ -18,7 +18,7 @@
 
 :root {
   color-scheme: dark;
-  background-color: #090b0e;
+  background-color: #080a0d;
   color: #f5f7fa;
   font-family: var(--font-sans);
 }
@@ -27,7 +27,7 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background-color: #090b0e;
+  background-color: #080a0d;
   color: #f5f7fa;
   overflow-x: hidden;
 }
@@ -48,6 +48,26 @@ html[data-font="large"] {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Subtle broadcast stadium grid surface */
+.kb-hero-surface {
+  background-color: #0d1218;
+  background-image:
+    linear-gradient(125deg, rgba(197, 244, 91, 0.14) 0%, transparent 26%, transparent 74%, rgba(255, 116, 56, 0.16) 100%),
+    url("/hero-stadium.svg");
+  background-size: cover;
+  background-position: center;
+}
+
+.kb-promo-surface {
+  background-color: #10141a;
+  background-image: radial-gradient(circle at 50% 100%, rgba(197, 244, 91, 0.18) 0%, transparent 65%);
+}
+
+.kb-challenge-surface {
+  background-color: #151b22;
+  background-image: linear-gradient(135deg, rgba(255, 116, 56, 0.08) 0%, transparent 55%, rgba(197, 244, 91, 0.09) 100%);
 }
 
 :focus-visible {
@@ -80,11 +100,11 @@ html[data-motion="reduced"] *::after {
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #090b0e;
+  background: #080a0d;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2a323b;
+  background: #29333e;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3d4856;
+  background: #3d4b5c;
 }

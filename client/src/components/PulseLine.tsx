@@ -7,12 +7,19 @@ interface PulseLineProps {
   balls: readonly BallRecord[];
   selectedSeq: number | null;
   onSelectBall: (ball: BallRecord) => void;
+  winProbSide?: {
+    battingShort: string;
+    battingPct: number;
+    bowlingShort: string;
+    bowlingPct: number;
+  };
 }
 
 export function PulseLine({
   balls,
   selectedSeq,
   onSelectBall,
+  winProbSide,
 }: PulseLineProps) {
   const [windowMode, setWindowMode] = useState<"recent" | "full">("recent");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -125,7 +132,7 @@ export function PulseLine({
     : 50;
 
   return (
-    <div className="border border-[#2A323B] bg-[#171C22] p-3">
+    <div className="rounded-xl border border-[#29333E] bg-[#151B22] p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 font-heading text-xs font-bold tracking-wider text-[#F5F7FA] uppercase">
@@ -165,9 +172,10 @@ export function PulseLine({
         </div>
       </div>
 
-      {/* Chart viewport + hover/focus tooltip */}
+      {/* Chart viewport + hover/focus tooltip + optional win-probability estimate strip */}
+      <div className={winProbSide ? "grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center" : ""}>
       <div
-        className="relative bg-[#11151A]"
+        className="relative rounded-lg bg-[#10141A]"
         onMouseLeave={() => setHoveredIdx(null)}
       >
         {activePoint && activeBadge && (
@@ -387,6 +395,31 @@ export function PulseLine({
             );
           })}
         </svg>
+      </div>
+      {winProbSide && (
+        <div className="flex flex-row items-center justify-around gap-3 rounded-lg border border-[#29333E] bg-[#10141A] px-3 py-2 text-center tabular-nums sm:flex-col sm:justify-center sm:py-3">
+          <div>
+            <span className="block text-[9px] font-bold tracking-wider text-[#929BA7] uppercase">
+              {winProbSide.battingShort}
+            </span>
+            <span className="font-display text-xl leading-none font-extrabold text-[#C5F45B]">
+              {winProbSide.battingPct}%
+            </span>
+          </div>
+          <div className="h-6 w-px bg-[#29333E] sm:h-px sm:w-full" />
+          <div>
+            <span className="block text-[9px] font-bold tracking-wider text-[#929BA7] uppercase">
+              {winProbSide.bowlingShort}
+            </span>
+            <span className="font-display text-xl leading-none font-extrabold text-[#FF7438]">
+              {winProbSide.bowlingPct}%
+            </span>
+          </div>
+          <span className="hidden text-[8px] font-semibold tracking-wider text-[#667382] uppercase sm:block">
+            Est.
+          </span>
+        </div>
+      )}
       </div>
 
       {/* Compact Innings Pulse Summary */}

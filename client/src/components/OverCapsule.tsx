@@ -187,7 +187,7 @@ export function OverCapsule({
   return (
     <div className="space-y-3">
       {/* Over Capsule 2.0: 6 legal slots + progress bar + separate extras + Replay button */}
-      <div className="border border-[#2A323B] bg-[#171C22] p-3">
+      <div className="rounded-xl border border-[#29333E] bg-[#151B22] p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="font-display text-base font-bold tracking-wide text-[#F5F7FA] uppercase">
@@ -365,7 +365,7 @@ export function OverCapsule({
       </div>
 
       {/* Upcoming Over Prediction Card */}
-      <div className="border border-[#2A323B] bg-[#171C22] p-3">
+      <div className="rounded-xl border border-[#29333E] bg-[#151B22] p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 font-display text-base font-bold tracking-wide text-[#C5F45B] uppercase">
             <Target className="h-4 w-4" aria-hidden="true" />
@@ -427,6 +427,131 @@ export function OverCapsule({
             {feedback.text}
           </p>
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Compact circular OVER X.Y delivery strip matching the broadcast hero layout.
+ */
+export function OverCircularStrip({
+  scorecard,
+  onOpenBall,
+  onReplayOver,
+}: {
+  scorecard: MatchScorecard;
+  onOpenBall: (ball: BallRecord) => void;
+  onReplayOver?: (overNum: number, overBalls: BallRecord[]) => void;
+}) {
+  const inn = scorecard.current;
+  const currentOverNum = inn
+    ? inn.ballsInOver === 0 && inn.legalBalls > 0
+      ? inn.completedOvers
+      : inn.completedOvers + OVER_START
+    : OVER_START;
+  const currentOverSummary =
+    inn?.overs.find((o) => o.over === currentOverNum) ?? null;
+  const allOverBalls = currentOverSummary?.balls ?? [];
+  const overRuns = allOverBalls.reduce((s, b) => s + ballTotalRuns(b), 0);
+  const legalCount = allOverBalls.filter((b) => isBallLegal(b.extraType)).length;
+
+  return (
+    <div className="flex flex-col justify-between rounded-xl border border-[#29333E] bg-[#151B22] p-3.5 lg:h-full">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="font-display text-lg font-extrabold tracking-wide text-[#F5F7FA] uppercase tabular-nums">
+            Over {scorecard.oversDisplay}
+          </span>
+          {allOverBalls.length > 0 && (
+            <span className="rounded-full bg-[#1D252E] px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#C5F45B]">
+              {overRuns} runs
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {onReplayOver && allOverBalls.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                onReplayOver(
+                  currentOverNum,
+                  [...allOverBalls].sort((a, b) => a.seq - b.seq)
+                )
+              }
+              aria-label={`Replay Over ${currentOverNum}`}
+              className="inline-flex items-center gap-1 rounded-full border border-[#29333E] bg-[#10141A] px-2 py-0.5 text-[10px] font-semibold text-[#C5F45B] uppercase transition-colors hover:border-[#C5F45B]"
+            >
+              <Play className="h-2.5 w-2.5" aria-hidden="true" />
+              Replay
+            </button>
+          )}
+          <span className="inline-flex items-center gap-1 rounded-full border border-[#29333E] bg-[#10141A] px-2 py-0.5 text-[9px] font-bold text-[#FF7438] uppercase">
+            <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+            {currentOverSummary ? "LOCKED" : "OPEN"}
+          </span>
+        </div>
+      </div>
+
+      {/* Circular delivery pills */}
+      <div className="flex flex-wrap items-center gap-2" role="list" aria-label={`Over ${currentOverNum} deliveries`}>
+        {allOverBalls.length === 0 ? (
+          Array.from({ length: BALLS_PER_OVER }, (_, idx) => (
+            <span
+              key={idx}
+              role="listitem"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-[#29333E] bg-[#10141A] text-[10px] tabular-nums text-[#667382]"
+            >
+              .{idx + 1}
+            </span>
+          ))
+        ) : (
+          <>
+            {allOverBalls.map((ball) => {
+              const badge = getBallBadge(ball);
+              return (
+                <motion.button
+                  key={ball.seq}
+                  role="listitem"
+                  initial={{ opacity: 0, scale: 0.85 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.16 }}
+                  type="button"
+                  onClick={() => onOpenBall(ball)}
+                  aria-label={`Ball ${ball.over}.${ball.ballNumber}: ${badge.label}`}
+                  className={`inline-flex h-9 min-w-[2.25rem] items-center justify-center rounded-full border px-1.5 font-display text-base leading-none font-bold tabular-nums transition-transform hover:scale-105 ${badge.cls}`}
+                >
+                  {badge.code}
+                </motion.button>
+              );
+            })}
+            {Array.from(
+              { length: Math.max(0, BALLS_PER_OVER - legalCount) },
+              (_, idx) => (
+                <span
+                  key={`slot-${idx}`}
+                  role="listitem"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-[#29333E] bg-[#10141A] text-[10px] tabular-nums text-[#667382]"
+                >
+                  .{legalCount + idx + 1}
+                </span>
+              )
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Slim progress footer */}
+      <div className="mt-3 flex items-center gap-2">
+        <div className="h-1 flex-1 overflow-hidden rounded-full bg-[#10141A]">
+          <div
+            className="h-full rounded-full bg-[#C5F45B] transition-all duration-300"
+            style={{ width: `${Math.min(100, (legalCount / BALLS_PER_OVER) * 100)}%` }}
+          />
+        </div>
+        <span className="text-[10px] tabular-nums text-[#667382]">
+          {legalCount}/{BALLS_PER_OVER} legal
+        </span>
       </div>
     </div>
   );

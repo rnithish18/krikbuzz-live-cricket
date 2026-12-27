@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="flLeft" cx="12%" cy="10%" r="48%">
+      <stop offset="0%" stop-color="#C5F45B" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#080A0D" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="flRight" cx="88%" cy="10%" r="48%">
+      <stop offset="0%" stop-color="#FF7438" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#080A0D" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="turf" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#080A0D" stop-opacity="0" />
+      <stop offset="68%" stop-color="#152418" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#19331E" stop-opacity="0.45" />
+    </linearGradient>
+    <linearGradient id="beamL" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F5F7FA" stop-opacity="0.09" />
+      <stop offset="100%" stop-color="#F5F7FA" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="beamR" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F5F7FA" stop-opacity="0.09" />
+      <stop offset="100%" stop-color="#F5F7FA" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="280" fill="#0B0F14" />
+  <rect width="1200" height="280" fill="url(#flLeft)" />
+  <rect width="1200" height="280" fill="url(#flRight)" />
+  <rect width="1200" height="280" fill="url(#turf)" />
+  <!-- Geometric floodlight shafts -->
+  <polygon points="150,0 240,0 520,280 260,280" fill="url(#beamL)" />
+  <polygon points="960,0 1050,0 940,280 680,280" fill="url(#beamR)" />
+  <!-- Minimalist stadium bowl rings -->
+  <ellipse cx="600" cy="310" rx="580" ry="155" fill="none" stroke="#29333E" stroke-width="1.2" stroke-opacity="0.65" />
+  <ellipse cx="600" cy="315" rx="430" ry="118" fill="none" stroke="#C5F45B" stroke-width="1" stroke-opacity="0.16" />
+  <ellipse cx="600" cy="320" rx="280" ry="82" fill="none" stroke="#FF7438" stroke-width="1" stroke-opacity="0.14" />
+  <!-- Subtle diagonal broadcast slash accents -->
+  <polygon points="0,280 0,210 135,280" fill="#C5F45B" fill-opacity="0.14" />
+  <polygon points="1200,280 1200,205 1060,280" fill="#FF7438" fill-opacity="0.16" />
+  <!-- Floodlight node dots -->
+  <g fill="#F5F7FA" fill-opacity="0.55">
+    <circle cx="285" cy="34" r="2.5" /><circle cx="300" cy="34" r="2.5" /><circle cx="315" cy="34" r="2.5" />
+    <circle cx="885" cy="34" r="2.5" /><circle cx="900" cy="34" r="2.5" /><circle cx="915" cy="34" r="2.5" />
+  </g>
+</svg>

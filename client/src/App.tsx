@@ -32,6 +32,9 @@ import {
   ChevronLeft,
   ClipboardList,
   BarChart2,
+  Star,
+  ArrowRight,
+  Flame,
 } from "lucide-react";
 import {
   DEMO_MATCH_ID,
@@ -62,6 +65,7 @@ import { BallDetailSheet } from "./components/BallDetailSheet";
 import { BallTimeline } from "./components/BallTimeline";
 import { BottomBroadcastStrip } from "./components/BottomBroadcastStrip";
 import {
+  KrikbuzzMark,
   OfflineVaultBanner,
   PanelSkeleton,
   RoleBadge,
@@ -72,8 +76,13 @@ import { FullScorecard } from "./components/FullScorecard";
 import type { AppRoute } from "./components/HomeView";
 import { LeaderboardPanel } from "./components/LeaderboardPanel";
 import { MatchMomentsPanel } from "./components/MatchMomentsPanel";
-import { OverCapsule } from "./components/OverCapsule";
+import { OverCapsule, OverCircularStrip } from "./components/OverCapsule";
 import { PulseLine } from "./components/PulseLine";
+import {
+  FanPulseRingCard,
+  PredictXChallengeCard,
+  SquadPreviewCard,
+} from "./components/RightRailWidgets";
 import { Scoreboard } from "./components/Scoreboard";
 import { SummaryCard } from "./components/SummaryCard";
 import { useLiveMatch } from "./hooks/useLiveMatch";
@@ -125,7 +134,8 @@ const SearchCommandModal = lazy(() =>
 );
 
 type MobileArenaTab = "live" | "scorecard" | "commentary" | "stats";
-type DesktopRightTab = "scorecard" | "squad" | "chat" | "ranks" | "ask";
+type DesktopCenterTab = "scorecard" | "ballvision" | "moments" | "faceoff" | "analysis";
+type DesktopRightTab = "squad" | "chat" | "ranks" | "ask";
 
 const VAULT_KEY = "krikbuzz:offline-score-vault";
 const VALID_ROUTES: readonly AppRoute[] = [
@@ -172,7 +182,7 @@ function loadOfflineVault(): {
 export function App() {
   const queryClient = useQueryClient();
   const [route, setRoute] = useState<AppRoute>(readInitialRoute);
-  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [auth, setAuth] = useState<{ token: string | null; user: PublicUser | null }>(() =>
@@ -180,7 +190,8 @@ export function App() {
   );
   const [authOpen, setAuthOpen] = useState(false);
   const [mobileArenaTab, setMobileArenaTab] = useState<MobileArenaTab>("live");
-  const [rightTab, setRightTab] = useState<DesktopRightTab>("scorecard");
+  const [centerTab, setCenterTab] = useState<DesktopCenterTab>("scorecard");
+  const [rightTab, setRightTab] = useState<DesktopRightTab>("squad");
   const [chatMessages, setChatMessages] = useState<ChatMessageItem[]>([]);
   const [reactions, setReactions] = useState<Record<string, number>>({});
   const [polls, setPolls] = useState<PollItem[]>([]);
@@ -442,6 +453,7 @@ export function App() {
       setHighlightSeq(seq);
       setSelectedBall(found);
       setRoute("live");
+      setCenterTab("ballvision");
       setMobileArenaTab("commentary");
       window.setTimeout(() => {
         document.getElementById(`ball-seq-${seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -509,10 +521,10 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion={prefs.reducedMotion ? "always" : "user"}>
-    <div className="min-h-screen overflow-x-hidden bg-[#090B0E] pb-16 text-[#F5F7FA] lg:pb-12">
+    <div className="min-h-screen overflow-x-hidden bg-[#080A0D] pb-16 text-[#F5F7FA] lg:pb-12">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:border focus:border-[#C5F45B] focus:bg-[#090B0E] focus:px-3 focus:py-2 focus:text-xs focus:font-bold focus:text-[#C5F45B] focus:uppercase"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-lg focus:border focus:border-[#C5F45B] focus:bg-[#080A0D] focus:px-3 focus:py-2 focus:text-xs focus:font-bold focus:text-[#C5F45B] focus:uppercase"
       >
         Skip to main content
       </a>
@@ -523,65 +535,96 @@ export function App() {
         {live.announcement?.politeness === "polite" ? live.announcement.text : ""}
       </div>
 
-      {/* Desktop Slim Icon Sidebar */}
+      {/* Desktop Reference Broadcast Sidebar */}
       <aside
         aria-label="Sidebar navigation"
-        className={`fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-[#2A323B] bg-[#090B0E] transition-[width] duration-200 lg:flex ${
+        className={`fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-[#29333E] bg-[#080A0D] pb-11 transition-[width] duration-200 lg:flex ${
           sidebarExpanded ? "w-52" : "w-16"
         }`}
       >
-        <div className="flex h-14 items-center justify-between border-b border-[#2A323B] px-3">
+        <div className="flex h-14 items-center border-b border-[#29333E] px-3">
           <button
             type="button"
             onClick={() => navigate("home")}
-            className="flex min-w-0 items-center gap-2 text-left"
+            className={`flex min-w-0 items-center gap-2 text-left ${sidebarExpanded ? "" : "mx-auto"}`}
             aria-label="KRIKBUZZ LIVE Home"
           >
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center border border-[#C5F45B]/70 bg-[#11151A] font-display text-lg font-extrabold text-[#C5F45B]">
-              K
-            </span>
+            <KrikbuzzMark size="md" />
             {sidebarExpanded && (
-              <span className="truncate font-display text-lg font-extrabold tracking-wider text-[#F5F7FA] uppercase">
+              <span className="truncate font-display text-xl font-extrabold italic tracking-wider text-[#F5F7FA] uppercase">
                 KRIKBUZZ <span className="text-[#C5F45B]">LIVE</span>
               </span>
             )}
           </button>
         </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3" aria-label="Primary">
+        <nav className="flex-1 space-y-1 overflow-y-auto px-2.5 py-3" aria-label="Primary">
           {sidebarItems
             .filter((item) => !item.adminOnly || auth.user?.role === "admin")
-            .map(({ id, label, icon: Icon, adminOnly }) => {
+            .map(({ id, label, icon: Icon, adminOnly }, idx) => {
               const active = route === id;
               return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => navigate(id)}
-                  aria-current={active ? "page" : undefined}
-                  aria-label={label}
-                  title={label}
-                  className={`flex w-full items-center gap-3 px-3 py-2.5 text-xs font-semibold tracking-wider uppercase transition-colors ${
-                    active
-                      ? "border-l-2 border-[#C5F45B] bg-[#171C22] text-[#C5F45B]"
-                      : adminOnly
-                        ? "border-l-2 border-transparent text-[#FF7438]/85 hover:bg-[#11151A] hover:text-[#FF7438]"
-                        : "border-l-2 border-transparent text-[#929BA7] hover:bg-[#11151A] hover:text-[#F5F7FA]"
-                  } ${sidebarExpanded ? "justify-start" : "justify-center px-0"}`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {sidebarExpanded && <span className="truncate">{label}</span>}
-                </button>
+                <div key={id}>
+                  {idx === 6 && <div className="my-2 border-t border-[#29333E]" />}
+                  <button
+                    type="button"
+                    onClick={() => navigate(id)}
+                    aria-current={active ? "page" : undefined}
+                    aria-label={label}
+                    title={label}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? "bg-[#C5F45B] font-bold text-[#080A0D]"
+                        : adminOnly
+                          ? "text-[#FF7438] hover:bg-[#151B22]"
+                          : "text-[#929BA7] hover:bg-[#151B22] hover:text-[#F5F7FA]"
+                    } ${sidebarExpanded ? "justify-between" : "justify-center px-0"}`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {sidebarExpanded && <span className="truncate">{label}</span>}
+                    </span>
+                    {sidebarExpanded && id === "live" && (
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          active ? "bg-[#080A0D]" : "bg-[#C5F45B]"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                </div>
               );
             })}
         </nav>
 
-        <div className="border-t border-[#2A323B] p-2">
+        {/* Bottom Sidebar Action Card (matches reference visual anchor) */}
+        {sidebarExpanded && (
+          <div className="kb-promo-surface mx-2.5 mb-2.5 rounded-xl border border-[#29333E] p-3 text-center">
+            <Flame className="mx-auto h-4 w-4 text-[#C5F45B]" aria-hidden="true" />
+            <p className="mt-1 font-heading text-xs font-bold leading-snug text-[#F5F7FA]">
+              Join the Matchday Arena
+            </p>
+            <p className="mt-0.5 text-[10px] text-[#929BA7]">
+              Free skill predictions & live fan XP.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate("predictx")}
+              className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-full bg-[#C5F45B] px-2.5 py-1.5 text-[10px] font-bold text-[#080A0D] hover:opacity-90"
+            >
+              Explore
+              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        <div className="border-t border-[#29333E] p-2">
           <button
             type="button"
             onClick={() => setSidebarExpanded((v) => !v)}
             aria-label={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
-            className="flex w-full items-center justify-center border border-[#2A323B] bg-[#11151A] py-2 text-[#929BA7] hover:border-[#C5F45B] hover:text-[#F5F7FA]"
+            className="flex w-full items-center justify-center rounded-lg border border-[#29333E] bg-[#10141A] py-1.5 text-[#929BA7] hover:border-[#C5F45B] hover:text-[#F5F7FA]"
           >
             {sidebarExpanded ? (
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -592,67 +635,54 @@ export function App() {
         </div>
       </aside>
 
-      {/* Main Content Shell (offset by desktop slim sidebar) */}
+      {/* Main Content Shell */}
       <div className={`transition-[padding] duration-200 ${sidebarExpanded ? "lg:pl-52" : "lg:pl-16"}`}>
-        {/* Compact Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-[#2A323B] bg-[#090B0E]">
-          <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 md:px-5">
+        {/* Top Command Bar */}
+        <header className="sticky top-0 z-30 border-b border-[#29333E] bg-[#080A0D]/95 backdrop-blur-sm">
+          <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-3 px-3 md:px-5">
             {/* Mobile Brand */}
             <div className="flex min-w-0 items-center gap-2 lg:hidden">
               <button
                 type="button"
                 onClick={() => navigate("home")}
-                className="flex items-center gap-2 text-left"
+                className="flex items-center gap-1.5 text-left"
               >
-                <span className="inline-block h-5 w-1 bg-[#C5F45B]" aria-hidden="true" />
-                <span className="font-display text-xl font-extrabold tracking-wider text-[#F5F7FA] uppercase">
+                <KrikbuzzMark size="sm" />
+                <span className="font-display text-xl font-extrabold italic tracking-wider text-[#F5F7FA] uppercase">
                   KRIKBUZZ <span className="text-[#C5F45B]">LIVE</span>
                 </span>
               </button>
             </div>
 
-            {/* Desktop Match Status + Working Search */}
-            <div className="hidden min-w-0 flex-1 items-center gap-3 lg:flex">
-              {match && (
-                <button
-                  type="button"
-                  onClick={() => navigate("live")}
-                  className="inline-flex shrink-0 items-center gap-2 border border-[#2A323B] bg-[#11151A] px-2.5 py-1 text-[11px] font-semibold uppercase hover:border-[#C5F45B]"
-                >
-                  <TeamLogo short={battingShort} accent="lime" size="sm" />
-                  <span className="font-display text-sm font-bold text-[#F5F7FA] tabular-nums">
-                    {battingShort} {scorecard.totalRuns}/{scorecard.wickets} ({scorecard.oversDisplay})
-                  </span>
-                  <span className="border-l border-[#2A323B] pl-2 text-[10px] text-[#C5F45B]">
-                    {live.status === "live" ? "LIVE" : live.status.toUpperCase()}
-                  </span>
-                  <span className="text-[10px] text-[#65707D]">SIMULATED</span>
-                </button>
-              )}
+            {/* Desktop Tagline + Wide Pill Search */}
+            <div className="hidden min-w-0 flex-1 items-center gap-4 lg:flex">
+              <span className="hidden border-r border-[#29333E] pr-4 text-[10px] font-semibold tracking-[0.16em] text-[#929BA7] uppercase xl:inline">
+                Every Ball. Every Moment. Every Fan.
+              </span>
 
               <button
                 type="button"
                 onClick={() => setSearchOpen(true)}
-                className="flex w-full max-w-xs items-center justify-between gap-2 border border-[#2A323B] bg-[#11151A] px-3 py-1.5 text-xs text-[#929BA7] hover:border-[#C5F45B]"
+                className="flex w-full max-w-md items-center justify-between gap-2 rounded-full border border-[#29333E] bg-[#10141A] px-4 py-1.5 text-xs text-[#929BA7] transition-colors hover:border-[#C5F45B]"
                 aria-label="Search players, deliveries, and cycles"
               >
                 <span className="inline-flex items-center gap-2 truncate">
-                  <Search className="h-3.5 w-3.5 shrink-0 text-[#65707D]" aria-hidden="true" />
-                  Search players, #seq, cycles...
+                  <Search className="h-3.5 w-3.5 shrink-0 text-[#667382]" aria-hidden="true" />
+                  Search players, #seq, or cycles...
                 </span>
-                <kbd className="border border-[#2A323B] bg-[#090B0E] px-1 text-[9px] text-[#65707D]">
-                  Ctrl K
+                <kbd className="rounded bg-[#1D252E] px-1.5 py-0.5 text-[9px] font-semibold text-[#929BA7]">
+                  Ctrl + K
                 </kbd>
               </button>
             </div>
 
             {/* Right Controls */}
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 onClick={() => setSearchOpen(true)}
                 aria-label="Open search"
-                className="border border-[#2A323B] bg-[#11151A] p-1.5 text-[#929BA7] hover:border-[#C5F45B] hover:text-[#F5F7FA] lg:hidden"
+                className="rounded-lg border border-[#29333E] bg-[#10141A] p-1.5 text-[#929BA7] hover:border-[#C5F45B] hover:text-[#F5F7FA] lg:hidden"
               >
                 <Search className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -662,20 +692,33 @@ export function App() {
                 onClick={() => void handleToggleNotif()}
                 aria-label="Toggle wicket alerts"
                 title={prefs.notifyWickets ? "Wicket alerts on" : "Enable wicket alerts"}
-                className={`border p-1.5 ${
+                className={`relative rounded-lg border p-1.5 transition-colors ${
                   prefs.notifyWickets
                     ? "border-[#C5F45B] bg-[#C5F45B]/10 text-[#C5F45B]"
-                    : "border-[#2A323B] bg-[#11151A] text-[#929BA7] hover:border-[#C5F45B] hover:text-[#F5F7FA]"
+                    : "border-[#29333E] bg-[#10141A] text-[#929BA7] hover:border-[#C5F45B] hover:text-[#F5F7FA]"
                 }`}
               >
                 <Bell className="h-4 w-4" aria-hidden="true" />
+                {prefs.notifyWickets && (
+                  <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#FF7438]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate(auth.user ? "profile" : "squads")}
+                aria-label="Favourite teams and squads"
+                title="Favourite teams & squads"
+                className="hidden rounded-lg border border-[#29333E] bg-[#10141A] p-1.5 text-[#929BA7] hover:border-[#C5F45B] hover:text-[#C5F45B] sm:inline-flex"
+              >
+                <Star className="h-4 w-4" aria-hidden="true" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setMoreOpen(true)}
                 aria-label="Open menu"
-                className="border border-[#2A323B] bg-[#11151A] p-1.5 text-[#929BA7] lg:hidden"
+                className="rounded-lg border border-[#29333E] bg-[#10141A] p-1.5 text-[#929BA7] lg:hidden"
               >
                 <Menu className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -685,7 +728,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => navigate("profile")}
-                    className="hidden items-center gap-1.5 border border-[#2A323B] bg-[#11151A] px-2.5 py-1.5 text-[11px] font-medium text-[#F5F7FA] hover:border-[#C5F45B] sm:inline-flex"
+                    className="hidden items-center gap-1.5 rounded-full border border-[#29333E] bg-[#10141A] px-2.5 py-1 text-[11px] font-medium text-[#F5F7FA] hover:border-[#C5F45B] sm:inline-flex"
                   >
                     <User className="h-3.5 w-3.5 text-[#C5F45B]" aria-hidden="true" />
                     <span className="max-w-[96px] truncate">{auth.user.name}</span>
@@ -695,7 +738,7 @@ export function App() {
                     type="button"
                     onClick={handleLogout}
                     aria-label="Sign out"
-                    className="inline-flex items-center gap-1 border border-[#2A323B] bg-[#11151A] px-2.5 py-1.5 text-[11px] font-semibold tracking-wider text-[#929BA7] uppercase hover:border-[#FF7438] hover:text-[#F5F7FA]"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#29333E] bg-[#10141A] px-2.5 py-1.5 text-[11px] font-semibold tracking-wider text-[#929BA7] uppercase hover:border-[#FF7438] hover:text-[#F5F7FA]"
                   >
                     <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">Out</span>
@@ -705,7 +748,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setAuthOpen(true)}
-                  className="border border-[#C5F45B] bg-[#C5F45B] px-3 py-1.5 text-[11px] font-bold tracking-wider text-[#090B0E] uppercase hover:opacity-90"
+                  className="rounded-full bg-[#C5F45B] px-3.5 py-1.5 text-[11px] font-bold tracking-wider text-[#080A0D] uppercase hover:opacity-90"
                 >
                   Sign In
                 </button>
@@ -802,20 +845,24 @@ export function App() {
           </main>
         ) : route === "live" ? (
           <>
-            <Scoreboard
-              match={match}
-              scorecard={scorecard}
-              fanCount={live.fanCount}
-              status={live.status}
-              burst={prefs.animations === false ? null : live.burst}
-              onBurstDone={live.clearBurst}
-              onOpenBall={setSelectedBall}
-            />
+            {/* Mobile Hero Scoreboard (< 1024px) */}
+            <div className="px-3 pt-3 md:px-5 lg:hidden">
+              <Scoreboard
+                match={match}
+                scorecard={scorecard}
+                fanCount={live.fanCount}
+                status={live.status}
+                burst={prefs.animations === false ? null : live.burst}
+                onBurstDone={live.clearBurst}
+                onOpenBall={setSelectedBall}
+                onSelectPlayer={setSelectedPlayer}
+              />
+            </div>
 
             {/* Mobile Arena Tabs: Live, Scorecard, Commentary, Stats */}
             <nav
               aria-label="Match sections"
-              className="sticky top-14 z-20 grid grid-cols-4 border-b border-[#2A323B] bg-[#090B0E] lg:hidden"
+              className="sticky top-14 z-20 mt-3 grid grid-cols-4 border-y border-[#29333E] bg-[#080A0D] lg:hidden"
             >
               {(
                 [
@@ -832,7 +879,7 @@ export function App() {
                   aria-current={mobileArenaTab === id ? "page" : undefined}
                   className={`flex flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-2 text-[9px] font-bold tracking-wide uppercase sm:flex-row sm:gap-1.5 sm:py-2.5 sm:text-[11px] sm:tracking-wider ${
                     mobileArenaTab === id
-                      ? "border-[#C5F45B] text-[#C5F45B]"
+                      ? "border-[#FF7438] text-[#FF7438]"
                       : "border-transparent text-[#929BA7]"
                   }`}
                 >
@@ -842,15 +889,32 @@ export function App() {
               ))}
             </nav>
 
-            <main id="main-content" className="mx-auto max-w-[1440px] px-3 py-3 md:px-5 md:py-4">
+            <main id="main-content" className="mx-auto max-w-[1600px] px-3 py-3 md:px-5 md:py-4">
               {/* Mobile + Tablet (< 1024px) */}
               <div className="space-y-3 lg:hidden">
                 {mobileArenaTab === "live" && (
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     <div className="space-y-3">
+                      <OverCircularStrip
+                        scorecard={scorecard}
+                        onOpenBall={setSelectedBall}
+                        onReplayOver={(overNum, overBalls) =>
+                          setReplay({ title: `Over ${overNum} Replay`, balls: overBalls })
+                        }
+                      />
                       <PulseLine
                         balls={activeInningsBalls}
                         selectedSeq={highlightSeq}
+                        winProbSide={
+                          liveWinProb
+                            ? {
+                                battingShort,
+                                battingPct: liveWinProb.battingPct,
+                                bowlingShort,
+                                bowlingPct: liveWinProb.bowlingPct,
+                              }
+                            : undefined
+                        }
                         onSelectBall={(b) => {
                           setHighlightSeq(b.seq);
                           setSelectedBall(b);
@@ -869,10 +933,11 @@ export function App() {
                       />
                     </div>
                     <div className="space-y-3">
-                      <StadiumPulseCard
+                      <FanPulseRingCard
                         fanCount={live.fanCount}
                         analytics={analyticsQuery.data}
                         reactions={reactions}
+                        chatCount={chatMessages.length}
                       />
                       {auth.user?.role === "admin" && auth.token && (
                         <AdminBar matchId={match.id} token={auth.token} />
@@ -947,92 +1012,79 @@ export function App() {
                 )}
               </div>
 
-              {/* Desktop Dense Broadcast Grid (>= 1024px): Centre Pulse/Over/Commentary | Right Full Scorecard & Tabs */}
+              {/* Desktop Reference Broadcast Grid (>= 1024px) */}
               <div className="hidden lg:grid lg:grid-cols-12 lg:gap-4">
-                <div className="space-y-3 lg:col-span-7">
-                  <PulseLine
-                    balls={activeInningsBalls}
-                    selectedSeq={highlightSeq}
-                    onSelectBall={(b) => {
-                      setHighlightSeq(b.seq);
-                      setSelectedBall(b);
-                    }}
+                {/* Main Stage: Hero Scoreboard -> Over/Momentum Dual Strip -> Orange-Pill Sub-Tab Deck */}
+                <div className="min-w-0 space-y-3.5 lg:col-span-8 xl:col-span-9">
+                  <Scoreboard
+                    match={match}
+                    scorecard={scorecard}
+                    fanCount={live.fanCount}
+                    status={live.status}
+                    burst={prefs.animations === false ? null : live.burst}
+                    onBurstDone={live.clearBurst}
+                    onOpenBall={setSelectedBall}
+                    onSelectPlayer={setSelectedPlayer}
                   />
 
+                  {/* Dual Broadcast Strip: Circular Over Balls | Pulse Momentum + Win Prob */}
                   <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
-                    <div className="space-y-3 xl:col-span-6">
-                      <OverCapsule
-                        match={match}
+                    <div className="xl:col-span-5">
+                      <OverCircularStrip
                         scorecard={scorecard}
-                        user={auth.user}
-                        token={auth.token}
-                        onRequireAuth={() => setAuthOpen(true)}
                         onOpenBall={setSelectedBall}
                         onReplayOver={(overNum, overBalls) =>
                           setReplay({ title: `Over ${overNum} Replay`, balls: overBalls })
                         }
                       />
-                      <StadiumPulseCard
-                        fanCount={live.fanCount}
-                        analytics={analyticsQuery.data}
-                        reactions={reactions}
+                    </div>
+                    <div className="xl:col-span-7">
+                      <PulseLine
+                        balls={activeInningsBalls}
+                        selectedSeq={highlightSeq}
+                        winProbSide={
+                          liveWinProb
+                            ? {
+                                battingShort,
+                                battingPct: liveWinProb.battingPct,
+                                bowlingShort,
+                                bowlingPct: liveWinProb.bowlingPct,
+                              }
+                            : undefined
+                        }
+                        onSelectBall={(b) => {
+                          setHighlightSeq(b.seq);
+                          setSelectedBall(b);
+                        }}
                       />
                     </div>
-                    <div className="space-y-3 xl:col-span-6">
-                      {liveMomentum && <MomentumCard momentum={liveMomentum} />}
-                      {liveWinProb && (
-                        <WinProbabilityCard
-                          prob={liveWinProb}
-                          battingShort={battingShort}
-                          bowlingShort={bowlingShort}
-                        />
-                      )}
-                      {auth.user?.role === "admin" && auth.token && (
-                        <AdminBar matchId={match.id} token={auth.token} />
-                      )}
-                    </div>
                   </div>
 
-                  <BallTimeline
-                    balls={live.balls}
-                    activeCycle={scorecard.cycle}
-                    activeInnings={scorecard.currentInnings}
-                    highlightSeq={highlightSeq}
-                    onSelectBall={setSelectedBall}
-                    onReplayOver={(overNum, overBalls) =>
-                      setReplay({ title: `Over ${overNum} Replay`, balls: overBalls })
-                    }
-                  />
-
-                  <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                    <MatchMomentsPanel moments={moments} onOpenSeq={handleOpenSeq} />
-                    <SummaryCard
-                      summaries={summariesQuery.data?.summaries ?? []}
-                      onOpenSeq={handleOpenSeq}
-                    />
-                  </div>
-                </div>
-
-                {/* Right Rail: Full Scorecard (default) + Squad + Chat + Ranks + Ask */}
-                <div className="space-y-3 lg:col-span-5">
-                  <div className="grid grid-cols-5 border border-[#2A323B] bg-[#11151A]">
+                  {/* Orange-Pill Central Sub-Tab Deck */}
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#29333E] bg-[#10141A] p-1.5"
+                    role="tablist"
+                    aria-label="Live Arena panels"
+                  >
                     {(
                       [
-                        { id: "scorecard", label: "Card", icon: ClipboardList },
-                        { id: "squad", label: "Squad", icon: Users },
-                        { id: "chat", label: "Chat", icon: MessageSquare },
-                        { id: "ranks", label: "Ranks", icon: Trophy },
-                        { id: "ask", label: "Ask", icon: Sparkles },
+                        { id: "scorecard", label: "Full Scorecard", icon: ClipboardList },
+                        { id: "ballvision", label: "BallVision", icon: Activity },
+                        { id: "moments", label: "Match Moments", icon: Sparkles },
+                        { id: "faceoff", label: "Player Face-Off", icon: Users },
+                        { id: "analysis", label: "Analysis", icon: BarChart2 },
                       ] as const
                     ).map(({ id, label, icon: Icon }) => (
                       <button
                         key={id}
                         type="button"
-                        onClick={() => setRightTab(id)}
-                        className={`flex items-center justify-center gap-1 border-b-2 py-2.5 text-[10px] font-bold tracking-wider uppercase ${
-                          rightTab === id
-                            ? "border-[#C5F45B] bg-[#171C22] text-[#C5F45B]"
-                            : "border-transparent text-[#929BA7] hover:text-[#F5F7FA]"
+                        role="tab"
+                        aria-selected={centerTab === id}
+                        onClick={() => setCenterTab(id)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                          centerTab === id
+                            ? "bg-[#FF7438] text-[#080A0D]"
+                            : "text-[#929BA7] hover:bg-[#1D252E] hover:text-[#F5F7FA]"
                         }`}
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1041,57 +1093,154 @@ export function App() {
                     ))}
                   </div>
 
-                  {rightTab === "scorecard" && (
+                  {centerTab === "scorecard" && (
                     <FullScorecard
                       match={match}
                       scorecard={scorecard}
                       onSelectPlayer={setSelectedPlayer}
                       onOpenSeq={handleOpenSeq}
+                      layout="split"
                     />
                   )}
-                  {rightTab === "squad" && (
-                    <Suspense fallback={<PanelSkeleton height="h-64" />}>
-                      <SquadExplorer
-                        match={match}
-                        balls={live.balls}
-                        scorecard={scorecard}
-                        onSelectPlayer={setSelectedPlayer}
-                        compact
-                      />
+                  {centerTab === "ballvision" && (
+                    <BallTimeline
+                      balls={live.balls}
+                      activeCycle={scorecard.cycle}
+                      activeInnings={scorecard.currentInnings}
+                      highlightSeq={highlightSeq}
+                      onSelectBall={setSelectedBall}
+                      onReplayOver={(overNum, overBalls) =>
+                        setReplay({ title: `Over ${overNum} Replay`, balls: overBalls })
+                      }
+                    />
+                  )}
+                  {centerTab === "moments" && (
+                    <MatchMomentsPanel moments={moments} onOpenSeq={handleOpenSeq} />
+                  )}
+                  {centerTab === "faceoff" && (
+                    <Suspense fallback={<PanelSkeleton height="h-56" />}>
+                      <PlayerFaceOffPanel balls={live.balls} scorecard={scorecard} />
                     </Suspense>
                   )}
-                  {rightTab === "chat" && (
-                    <FanChatPanel
-                      matchId={match.id}
-                      messages={chatMessages}
-                      fanCount={live.fanCount}
-                      user={auth.user}
-                      token={auth.token}
-                      onRequireAuth={() => setAuthOpen(true)}
-                      onMessageSent={appendChatUnique}
-                    />
+                  {centerTab === "analysis" && (
+                    <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+                      <div className="space-y-3 xl:col-span-6">
+                        <OverCapsule
+                          match={match}
+                          scorecard={scorecard}
+                          user={auth.user}
+                          token={auth.token}
+                          onRequireAuth={() => setAuthOpen(true)}
+                          onOpenBall={setSelectedBall}
+                          onReplayOver={(overNum, overBalls) =>
+                            setReplay({ title: `Over ${overNum} Replay`, balls: overBalls })
+                          }
+                        />
+                        {auth.user?.role === "admin" && auth.token && (
+                          <AdminBar matchId={match.id} token={auth.token} />
+                        )}
+                      </div>
+                      <div className="space-y-3 xl:col-span-6">
+                        {liveMomentum && <MomentumCard momentum={liveMomentum} />}
+                        {liveWinProb && (
+                          <WinProbabilityCard
+                            prob={liveWinProb}
+                            battingShort={battingShort}
+                            bowlingShort={bowlingShort}
+                          />
+                        )}
+                        <StadiumPulseCard
+                          fanCount={live.fanCount}
+                          analytics={analyticsQuery.data}
+                          reactions={reactions}
+                        />
+                        <SummaryCard
+                          summaries={summariesQuery.data?.summaries ?? []}
+                          onOpenSeq={handleOpenSeq}
+                        />
+                      </div>
+                    </div>
                   )}
-                  {rightTab === "ranks" && (
-                    <LeaderboardPanel
-                      entries={leaderboardQuery.data?.leaderboard ?? []}
-                      loading={leaderboardQuery.isLoading}
-                      user={auth.user}
-                    />
-                  )}
-                  {rightTab === "ask" && (
-                    <Suspense fallback={<PanelSkeleton height="h-80" />}>
-                      <CricketIQStudio
-                        matchId={match.id}
-                        summaries={summariesQuery.data?.summaries ?? []}
-                        onOpenSeq={handleOpenSeq}
-                        compact
-                      />
-                    </Suspense>
-                  )}
+                </div>
 
-                  <Suspense fallback={<PanelSkeleton height="h-44" />}>
-                    <PlayerFaceOffPanel balls={live.balls} scorecard={scorecard} />
-                  </Suspense>
+                {/* Right Broadcast Rail: Tabbed Card (Squad/Chat/Ranks/Ask) + Fan Pulse Ring + PredictX Challenge */}
+                <div className="min-w-0 space-y-3.5 lg:col-span-4 xl:col-span-3">
+                  <div className="overflow-hidden rounded-xl border border-[#29333E] bg-[#151B22]">
+                    <div className="grid grid-cols-4 border-b border-[#29333E] bg-[#10141A]">
+                      {(
+                        [
+                          { id: "squad", label: "Squad" },
+                          { id: "chat", label: "Chat" },
+                          { id: "ranks", label: "Ranks" },
+                          { id: "ask", label: "Ask" },
+                        ] as const
+                      ).map(({ id, label }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setRightTab(id)}
+                          className={`border-b-2 py-2.5 text-[11px] font-bold transition-colors ${
+                            rightTab === id
+                              ? "border-[#FF7438] text-[#F5F7FA]"
+                              : "border-transparent text-[#929BA7] hover:text-[#F5F7FA]"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className={rightTab === "squad" ? "p-3" : ""}>
+                      {rightTab === "squad" && (
+                        <SquadPreviewCard
+                          match={match}
+                          balls={live.balls}
+                          scorecard={scorecard}
+                          onSelectPlayer={setSelectedPlayer}
+                          onViewAll={() => navigate("squads")}
+                        />
+                      )}
+                      {rightTab === "chat" && (
+                        <FanChatPanel
+                          matchId={match.id}
+                          messages={chatMessages}
+                          fanCount={live.fanCount}
+                          user={auth.user}
+                          token={auth.token}
+                          onRequireAuth={() => setAuthOpen(true)}
+                          onMessageSent={appendChatUnique}
+                        />
+                      )}
+                      {rightTab === "ranks" && (
+                        <LeaderboardPanel
+                          entries={leaderboardQuery.data?.leaderboard ?? []}
+                          loading={leaderboardQuery.isLoading}
+                          user={auth.user}
+                        />
+                      )}
+                      {rightTab === "ask" && (
+                        <Suspense fallback={<PanelSkeleton height="h-80" />}>
+                          <CricketIQStudio
+                            matchId={match.id}
+                            summaries={summariesQuery.data?.summaries ?? []}
+                            onOpenSeq={handleOpenSeq}
+                            compact
+                          />
+                        </Suspense>
+                      )}
+                    </div>
+                  </div>
+
+                  <FanPulseRingCard
+                    fanCount={live.fanCount}
+                    analytics={analyticsQuery.data}
+                    reactions={reactions}
+                    chatCount={chatMessages.length}
+                  />
+
+                  <PredictXChallengeCard
+                    onMakePrediction={() => navigate("predictx")}
+                  />
                 </div>
               </div>
             </main>

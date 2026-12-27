@@ -1,8 +1,70 @@
-import { Shield, Zap, WifiOff } from "lucide-react";
+import { WifiOff, Shield } from "lucide-react";
+
+const AVATAR_TONES: Record<string, string> = {
+  striker: "border-[#C5F45B]/80 bg-[#C5F45B]/15 text-[#C5F45B]",
+  keeper: "border-[#FF7438]/80 bg-[#FF7438]/15 text-[#FF7438]",
+  pacer: "border-[#FF7438]/80 bg-[#202730] text-[#FF7438]",
+  spinner: "border-[#C5F45B]/70 bg-[#202730] text-[#C5F45B]",
+  captain: "border-[#F5F7FA]/60 bg-[#202730] text-[#F5F7FA]",
+  analyst: "border-[#C5F45B]/60 bg-[#10141A] text-[#C5F45B]",
+};
+
+function initialsFromName(name: string): string {
+  const parts = name
+    .replace(/[^a-zA-Z0-9\s]/g, "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "KB";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
+}
+
+export function KrikbuzzMark({ size = "md" }: { size?: "sm" | "md" }) {
+  const dim = size === "sm" ? "h-7 w-7" : "h-8 w-8";
+  return (
+    <svg
+      viewBox="0 0 36 36"
+      className={`${dim} shrink-0`}
+      aria-hidden="true"
+    >
+      <path d="M5 4h9L10.5 19 22 4h10L17.5 21 29 32H18.5L10 23.2 8.2 32H0L5 4Z" fill="#C5F45B" transform="translate(2 0) scale(0.95)" />
+      <polygon points="27,4 35,4 31,12" fill="#FF7438" />
+    </svg>
+  );
+}
+
+export function FanAvatar({
+  name,
+  avatarKey = "striker",
+  size = "sm",
+  shape = "circle",
+}: {
+  name: string;
+  avatarKey?: string;
+  size?: "sm" | "md" | "lg";
+  shape?: "circle" | "square";
+}) {
+  const tone = AVATAR_TONES[avatarKey] ?? AVATAR_TONES.striker;
+  const dims =
+    size === "lg"
+      ? "h-12 w-12 text-base"
+      : size === "md"
+        ? "h-9 w-9 text-xs"
+        : "h-7 w-7 text-[10px]";
+  const radius = shape === "circle" ? "rounded-full" : "rounded-md";
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center border font-display font-bold tracking-wide uppercase ${radius} ${dims} ${tone}`}
+      aria-hidden="true"
+    >
+      {initialsFromName(name)}
+    </span>
+  );
+}
 
 /**
- * Original geometric SVG team marks for our fictional simulated T20 franchises.
- * Zero copyrighted logos or external images.
+ * Original geometric SVG team marks for fictional teams (no real team logos).
  */
 export function TeamLogo({
   short,
@@ -10,111 +72,92 @@ export function TeamLogo({
   size = "md",
 }: {
   short: string;
-  accent?: "lime" | "orange" | "neutral";
-  size?: "sm" | "md" | "lg";
+  accent?: "lime" | "orange";
+  size?: "sm" | "md" | "lg" | "xl";
 }) {
-  const code = short.slice(0, 3).toUpperCase();
-  const color =
-    accent === "lime" ? "#C5F45B" : accent === "orange" ? "#FF7438" : "#929BA7";
-  const bg =
-    accent === "lime"
-      ? "#141A10"
-      : accent === "orange"
-        ? "#1C1410"
-        : "#171C22";
-  const dim =
-    size === "lg" ? 48 : size === "sm" ? 28 : 36;
+  const isLime = accent === "lime";
+  const stroke = isLime ? "#C5F45B" : "#FF7438";
+  const fill = isLime ? "rgba(197,244,91,0.14)" : "rgba(255,116,56,0.16)";
+  const box =
+    size === "xl"
+      ? "h-16 w-16 sm:h-20 sm:w-20"
+      : size === "lg"
+        ? "h-12 w-12"
+        : size === "sm"
+          ? "h-6 w-6"
+          : "h-9 w-9";
+
+  const isApex = short.toUpperCase().startsWith("A");
 
   return (
     <span
-      className="inline-flex shrink-0 items-center justify-center"
-      style={{ width: dim, height: dim }}
+      className={`inline-flex shrink-0 items-center justify-center ${box}`}
       aria-hidden="true"
+      title={short}
     >
-      <svg
-        width={dim}
-        height={dim}
-        viewBox="0 0 40 40"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <polygon
-          points="20,2 37,9 34,30 20,38 6,30 3,9"
-          fill={bg}
-          stroke={color}
-          strokeWidth="2"
-        />
-        {code === "APX" ? (
-          <>
-            <path d="M11 26L20 10L29 26H24.5L20 17.5L15.5 26H11Z" fill={color} />
-            <rect x="16" y="27.5" width="8" height="2.5" fill="#F5F7FA" />
-          </>
-        ) : code === "MTT" ? (
-          <>
-            <rect x="10" y="13" width="4.5" height="15" fill={color} />
-            <rect x="17.75" y="10" width="4.5" height="18" fill="#F5F7FA" />
-            <rect x="25.5" y="13" width="4.5" height="15" fill={color} />
-          </>
-        ) : (
-          <text
-            x="20"
-            y="24"
-            textAnchor="middle"
-            fill={color}
-            fontSize="11"
-            fontWeight="800"
-            fontFamily="Barlow Condensed, sans-serif"
-          >
-            {code}
-          </text>
-        )}
-      </svg>
+      {isApex ? (
+        <svg viewBox="0 0 48 48" className="h-full w-full drop-shadow-sm">
+          <polygon
+            points="24,3 44,12 40,34 24,45 8,34 4,12"
+            fill={fill}
+            stroke={stroke}
+            strokeWidth="2.5"
+          />
+          <path
+            d="M24 10L34 34H28.5L24 23L19.5 34H14L24 10Z"
+            fill={stroke}
+          />
+          <rect x="20.5" y="29" width="7" height="3" fill="#080A0D" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 48 48" className="h-full w-full drop-shadow-sm">
+          <polygon
+            points="24,3 44,14 44,34 24,45 4,34 4,14"
+            fill={fill}
+            stroke={stroke}
+            strokeWidth="2.5"
+          />
+          <path
+            d="M12 34L17 13H22L24 23L26 13H31L36 34H30.5L27.8 21L25.8 31H22.2L20.2 21L17.5 34H12Z"
+            fill={stroke}
+          />
+        </svg>
+      )}
     </span>
   );
 }
 
-const AVATAR_STYLES: Record<string, { bg: string; fg: string; tag: string }> = {
-  striker: { bg: "bg-[#C5F45B]/15 border-[#C5F45B]/60", fg: "text-[#C5F45B]", tag: "ST" },
-  keeper: { bg: "bg-[#FF7438]/15 border-[#FF7438]/60", fg: "text-[#FF7438]", tag: "WK" },
-  pacer: { bg: "bg-[#202730] border-[#929BA7]/60", fg: "text-[#F5F7FA]", tag: "PC" },
-  spinner: { bg: "bg-[#C5F45B]/10 border-[#2A323B]", fg: "text-[#C5F7FA]", tag: "SP" },
-  captain: { bg: "bg-[#FF7438]/20 border-[#FF7438]", fg: "text-[#FF7438]", tag: "CP" },
-  analyst: { bg: "bg-[#202730] border-[#C5F45B]/50", fg: "text-[#F5F7FA]", tag: "IQ" },
-};
-
-export function FanAvatar({
-  name,
-  avatarKey = "striker",
-  size = "sm",
-}: {
-  name: string;
-  avatarKey?: string;
-  size?: "sm" | "md" | "lg";
-}) {
-  const st = AVATAR_STYLES[avatarKey] ?? AVATAR_STYLES.striker!;
-  const initials =
-    name
-      .replace(/\./g, " ")
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((p) => p[0] ?? "")
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || st.tag;
-  const dim =
-    size === "lg"
-      ? "h-12 w-12 text-base"
-      : size === "md"
-        ? "h-9 w-9 text-xs"
-        : "h-7 w-7 text-[10px]";
-
+export function RoleBadge({ role }: { role: "fan" | "admin" }) {
+  if (role !== "admin") return null;
   return (
-    <span
-      className={`inline-flex shrink-0 items-center justify-center border font-heading font-bold uppercase ${st.bg} ${st.fg} ${dim}`}
-      aria-hidden="true"
-    >
-      {initials}
+    <span className="inline-flex items-center gap-1 rounded-full border border-[#FF7438] bg-[#FF7438]/15 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#FF7438] uppercase">
+      <Shield className="h-2.5 w-2.5" aria-hidden="true" />
+      ADMIN
     </span>
+  );
+}
+
+export function SectionHeader({
+  eyebrow,
+  title,
+  right,
+}: {
+  eyebrow: string;
+  title: string;
+  right?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#29333E] pb-2.5">
+      <div>
+        <p className="text-[10px] font-bold tracking-[0.18em] text-[#C5F45B] uppercase">
+          {eyebrow}
+        </p>
+        <h2 className="mt-0.5 font-heading text-xl font-bold tracking-tight text-[#F5F7FA] sm:text-2xl">
+          {title}
+        </h2>
+      </div>
+      {right}
+    </div>
   );
 }
 
@@ -130,20 +173,19 @@ export function XPProgressBar({
   progressPct: number;
 }) {
   return (
-    <div className="border border-[#2A323B] bg-[#11151A] p-3">
-      <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase">
-        <span className="inline-flex items-center gap-1.5 text-[#C5F45B]">
-          <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-          Level {level}
+    <div className="rounded-lg border border-[#29333E] bg-[#10141A] p-3">
+      <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold">
+        <span className="font-heading text-[#C5F45B] uppercase">
+          Level {level} · Season Pass
         </span>
         <span className="tabular-nums text-[#929BA7]">
           {currentLevelXp} / {nextLevelXp} XP
         </span>
       </div>
-      <div className="h-2 w-full bg-[#202730]">
+      <div className="h-2 w-full overflow-hidden rounded-full bg-[#1D252E]">
         <div
-          className="h-full bg-[#C5F45B] transition-all duration-300"
-          style={{ width: `${Math.max(4, progressPct)}%` }}
+          className="h-full rounded-full bg-[#C5F45B] transition-all duration-300"
+          style={{ width: `${Math.max(2, Math.min(100, progressPct))}%` }}
         />
       </div>
     </div>
@@ -154,58 +196,26 @@ export function OfflineVaultBanner({ updatedAt }: { updatedAt: string | null }) 
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center justify-center gap-2 border-b border-[#FF7438] bg-[#FF7438]/15 px-3 py-1.5 text-xs font-medium text-[#FF7438]"
+      className="flex flex-wrap items-center justify-between gap-2 border-b border-[#FF7438] bg-[#FF7438]/15 px-3 py-2 text-xs text-[#F5F7FA] md:px-5"
     >
-      <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>
-        Offline, last updated at{" "}
-        {updatedAt ? new Date(updatedAt).toLocaleTimeString() : "unavailable"} — cached score vault active.
+      <span className="inline-flex items-center gap-1.5 font-medium">
+        <WifiOff className="h-3.5 w-3.5 text-[#FF7438]" aria-hidden="true" />
+        Offline Score Vault — showing last synced scorecard.
+      </span>
+      <span className="tabular-nums text-[11px] text-[#929BA7]">
+        {updatedAt
+          ? `Last updated ${new Date(updatedAt).toLocaleTimeString()}`
+          : "No synced timestamp"}
       </span>
     </div>
   );
 }
 
-export function SectionHeader({
-  eyebrow,
-  title,
-  right,
-}: {
-  eyebrow?: string;
-  title: string;
-  right?: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#2A323B] pb-2">
-      <div>
-        {eyebrow && (
-          <p className="text-[10px] font-semibold tracking-[0.14em] text-[#C5F45B] uppercase">
-            {eyebrow}
-          </p>
-        )}
-        <h2 className="font-heading text-lg font-bold text-[#F5F7FA] sm:text-xl">
-          {title}
-        </h2>
-      </div>
-      {right}
-    </div>
-  );
-}
-
-export function RoleBadge({ role }: { role: "fan" | "admin" }) {
-  if (role !== "admin") return null;
-  return (
-    <span className="inline-flex items-center gap-1 border border-[#FF7438]/70 bg-[#FF7438]/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-[#FF7438] uppercase">
-      <Shield className="h-2.5 w-2.5" aria-hidden="true" />
-      ADMIN
-    </span>
-  );
-}
-
-export function PanelSkeleton({ height = "h-48" }: { height?: string }) {
+export function PanelSkeleton({ height = "h-40" }: { height?: string }) {
   return (
     <div
-      className={`${height} animate-pulse border border-[#2A323B] bg-[#11151A]`}
-      aria-label="Loading section"
+      className={`${height} animate-pulse rounded-xl border border-[#29333E] bg-[#151B22]`}
+      aria-hidden="true"
     />
   );
 }
