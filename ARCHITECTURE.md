@@ -124,7 +124,23 @@ Defined in `server/prisma/schema.prisma`:
 
 ---
 
-## 6. Scaling Beyond a Single Node (100,000 Fans Design Path)
+## 6. Engineering Trade-offs
+
+| Decision | Chosen Option | Alternative Rejected | Why / Cost |
+| --- | --- | --- | --- |
+| WebSocket transport | Pure `ws` (`/ws?matchId=...&since=...`) | Socket.IO | Exact evaluator contract, lower framing overhead, direct `bufferedAmount`/drain backpressure control. Cost: manual heartbeat, reconnect backoff, and `seq` replay framing. |
+| Score computation | Single shared `reduce(balls)` in `shared/` | Separate frontend/backend counters or mutable score columns | Zero drift between server, client, replay, and history. Cost: linear over current cycle (`<= ~130` balls in T20), trivial for T20; large multi-day archives would snapshot per innings. |
+| Simulator coordination | PostgreSQL advisory lock | Redis lock / Redlock | Reuses the authoritative DB where balls live; survives Redis blips without split-brain duplicate `seq` inserts. Cost: single leader pod emits ticks. |
+| Replay vs slow-client cap | Paginated drain-aware replay (`256 KB` HWM) + `1 MB` live cap | Dropping or capping `since=0` replay | Guarantees zero missed balls even across 5,000+ stored rows. Cost: slower cold loads for huge histories (mitigated on browser first load by starting from current cycle's first `seq`). |
+| AI grounding | Intent-classification-only Ask + deterministic templates + validator | Direct RAG / LLM-authored numbers or SQL | Eliminates hallucinated stats and prompt-injection SQL/data leaks. Cost: out-of-scope questions return a strict refusal string instead of free-form prose. |
+| Commentary latency | Template line emitted with ball; batched async LLM upgrade (4 balls) | Synchronous LLM call before publishing | AI outages or `429`s never stall the `2s` ball broadcast. Cost: occasional brief swap from template to LLM line on the same `ballSeq`. |
+| Partly-bowled overs | Transition to `VOID` (`0` pts, excluded from accuracy) | Pro-rating bucket thresholds | `0-5` / `6-10` / `11+` assumes a full 6-legal-ball over; voiding avoids unfair penalties when an innings ends early (chase win / all out). |
+| Deployment footprint | Single Render web service + managed Postgres + Redis | Separate Vercel + microservices + Kafka | Simple, reproducible deploy serving `/api`, `/ws`, and `client/dist` under one origin (no CORS complexity on WS). Cost: single-node ceiling and free-tier sleep / 30-day DB expiry. |
+| Free-tier provider fallback | Gemini primary (`60%` budget) -> Groq fallback + circuit breaker | Single provider | Survives single-provider timeouts and `429` quotas cleanly. Cost: extra config and small per-call latency if primary stalls before fallback fires. |
+
+---
+
+## 7. Scaling Beyond a Single Node (100,000 Fans Design Path)
 
 `100,000` concurrent fans is an architectural design target, not a locally measured claim. Single-node bottlenecks and mitigations:
 
@@ -135,7 +151,7 @@ Defined in `server/prisma/schema.prisma`:
 
 ---
 
-## 7. Security & Testing
+## 8. Security & Testing
 
 - **Security**: Helmet headers, strict CORS origin, bcrypt password hashing, server-side JWT + DB role verification, Zod input validation, parameterized Prisma queries, chat moderation & rate limiting, `trust proxy` configuration for Render, sanitized error logs, and zero secrets in client bundles or Git history.
 - **Verification**:

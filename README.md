@@ -124,3 +124,48 @@ Additive endpoints include `/api/me/profile`, `/api/leaderboard/global`, `/api/m
 - **Required secrets (enter manually in Render, never commit)**: `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET` (32+ chars), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `GEMINI_API_KEY`, `GROQ_API_KEY`, and optional `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` for background Web Push.
 - **Simulated demo data**: Match `demo` features fictional teams (`Apex Strikers`, `Metro Titans`) with initials avatars and SVG marks — no real fixtures, photos, career averages, shot maps, or betting odds.
 - **Web Push & Voice**: Background Web Push requires VAPID keys on the server and browser permission. Voice Ask uses Web Speech API where supported with a text fallback.
+
+---
+
+## Test Logins & Evaluator Access
+
+- **No login required**: `GET /api/health`, `GET /api/matches`, `GET /api/matches/:id/balls?since=<seq>`, `WS /ws?matchId=<id>&since=<seq>`, `GET /api/matches/:id/leaderboard`, `POST /api/matches/:id/ask`, and the full Live Arena UI work immediately in an incognito window.
+- **Fan account (predictions, chat, polls, groups, XP)**: Click **Sign In -> Sign Up** in the app (or call `POST /api/auth/signup` with `{ "email", "password", "name" }`) to create a fresh `fan` account in seconds. Public signup always forces role `fan` and ignores any client-supplied `role`.
+- **Admin account (`POST /api/matches/:id/simulate`, Admin dashboard)**: Seeded exclusively from environment variables (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`) via `npm run db:seed`. Real admin credentials are intentionally **not** committed to this public repository.
+
+---
+
+## Feature Status
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| Auth (`signup`, `login`, server DB roles, admin env seed) | Done | `fan` gets `403` on `/simulate`; signup ignores `role` |
+| Health & exact REST / WS contract (`docs/contract.md`) | Done | Pure `ws` (no Socket.IO); automated tests verify exact paths |
+| Simulator (`demo`, 2s tick, endless cycles, advisory lock) | Done | `seq` never resets; `cycle` separates loops; save before publish |
+| Shared `reduce(balls)` scorecard & `OVER_START = 1` | Done | Wides/NB illegal, B/LB not batter runs, run-outs not bowler wkts |
+| Realtime `/ws` + drain-aware replay + Catch-up Replay | Done | Verified 0 gaps/dups across 50 WS clients locally & 2 instances |
+| Redis Pub/Sub + prod enforcement + outage backfill | Done | Required in `NODE_ENV=production`; in-memory fallback local dev only |
+| Predictions (lock, 10/3/0, DB constraint, next-cycle Ov 1, void) | Done | Atomic tx lock/submit; `409` duplicate/late; Crowd Meter post-lock |
+| Live Leaderboard + PredictX XP/streaks/achievements/challenges | Done | Server-verified `xp_ledger` prevents duplicate awards |
+| FanZone chat (`5/10s` `429`, EN/TA/HI + LLM moderation `422`) | Done | Ephemeral WS typing indicators, replies, pins, reports, reactions, polls, groups |
+| CommentaryAI (template-first, 4-ball batch, grounding guard) | Done | Leader-only when fans connected; HTTP `429` backoff; no new `seq` |
+| CricketIQ Ask (8 intents, `#seq` receipts, refusal guard) | Done | Gemini primary -> Groq fallback; deterministic keyword fallback |
+| Innings summary (3 code-picked highlights, LLM wording) | Done | Same grounding validator + template fallback |
+| Broadcast UI, Full Scorecard, Squad Explorer, Cinematic Motion | Done | Deployed on `main` (`d1b6b6a`); zero overflow across `360–1440px` |
+| Offline Score Vault (PWA) | Done | Caches scorecard only; never caches auth responses |
+| Voice Ask (Web Speech API + text fallback) | Done | Falls back cleanly when unsupported |
+| Background Web Push (VAPID, `push_subscriptions` table) | Partial | Routes, schema, service, and tests done; live OS push awaits VAPID keys in Render |
+| Horizontal 100k-fan gateway | Design only | Documented architecture path; not load-tested at 100k |
+
+---
+
+## AI Usage Log
+
+### Development Tooling
+- Used **Google Antigravity** (AI coding assistant) for scaffolding, iterative implementation, debugging, refactoring, test authoring, browser verification, and documentation across phased commits (starting at `6c03def`).
+- All architecture choices, security checks (no committed secrets, server-side role verification, DB constraints), API contract compliance, and final manual review/deployment approvals were verified step-by-step against real PostgreSQL, Redis, live Render logs, and headless Chrome E2E runs (`typecheck`, `build`, `64/64` Vitest tests, `qa-browser.mjs`).
+
+### Runtime AI Providers
+- **Providers**: `AI_PRIMARY_PROVIDER=gemini` (`gemini-3.5-flash-lite`) with `AI_FALLBACK_PROVIDER=groq` (`openai/gpt-oss-20b`), wrapped behind one timeout-budgeted `llm()` manager (`server/src/services/ai/llm.ts`).
+- **Strict guardrails**: Runtime LLMs are used only for (1) async ball commentary wording (validated against ball names/numbers), (2) innings highlight wording (same validator), (3) mapping Ask questions to 8 fixed intents (never generating SQL or numbers), and (4) chat moderation classification (`1.5s` timeout, local EN/TA/HI blocklist runs first).
+- **Observed free-tier note**: Under live testing, Gemini occasionally timed out and fell back to Groq, which hit daily free-tier RPD limits (`HTTP 429`); the circuit breaker and deterministic fallbacks kept scoring, Ask, commentary, and moderation running without delaying deliveries.
