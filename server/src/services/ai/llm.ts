@@ -7,8 +7,8 @@ export type ProviderAvailability =
   | "cooldown"
   | "unconfigured";
 
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
-export const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b";
 export const DEFAULT_PRIMARY_PROVIDER: LlmProvider = "gemini";
 export const DEFAULT_FALLBACK_PROVIDER: LlmFallbackSetting = "groq";
 

@@ -9,11 +9,11 @@ import {
 } from "../services/ai/llm.js";
 
 describe("AI Provider Manager defaults, reasoning params, circuit breaker & status", () => {
-  it("defaults to Gemini primary (gemini-2.5-flash) and Groq fallback (llama-3.3-70b-versatile)", () => {
+  it("defaults to Gemini primary (gemini-3.5-flash-lite) and Groq fallback (openai/gpt-oss-20b)", () => {
     expect(DEFAULT_PRIMARY_PROVIDER).toBe("gemini");
     expect(DEFAULT_FALLBACK_PROVIDER).toBe("groq");
-    expect(DEFAULT_GEMINI_MODEL).toBe("gemini-2.5-flash");
-    expect(DEFAULT_GROQ_MODEL).toBe("llama-3.3-70b-versatile");
+    expect(DEFAULT_GEMINI_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(DEFAULT_GROQ_MODEL).toBe("openai/gpt-oss-20b");
 
     const cfg = loadConfig({
       NODE_ENV: "test",
@@ -21,8 +21,8 @@ describe("AI Provider Manager defaults, reasoning params, circuit breaker & stat
     });
     expect(cfg.AI_PRIMARY_PROVIDER).toBe("gemini");
     expect(cfg.AI_FALLBACK_PROVIDER).toBe("groq");
-    expect(cfg.GEMINI_MODEL).toBe("gemini-2.5-flash");
-    expect(cfg.GROQ_MODEL).toBe("llama-3.3-70b-versatile");
+    expect(cfg.GEMINI_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(cfg.GROQ_MODEL).toBe("openai/gpt-oss-20b");
   });
 
   it("still supports reasoning Groq models (gpt-oss-20b) when configured as primary", async () => {
