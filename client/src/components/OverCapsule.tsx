@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, CheckCircle2, Target, BarChart3 } from "lucide-react";
 import {
@@ -67,6 +67,15 @@ export function OverCapsule({
     canPickNextCycle && pickNextCycle
       ? { cycle: scorecard.cycle + 1, innings: 1, over: OVER_START, label: `Cycle ${scorecard.cycle + 1} · Inn 1 Ov ${OVER_START}` }
       : defaultTarget;
+  const targetKey = `${activeTarget.cycle}:${activeTarget.innings}:${activeTarget.over}`;
+
+  useEffect(() => {
+    setFeedback(null);
+  }, [targetKey]);
+
+  useEffect(() => {
+    if (!canPickNextCycle) setPickNextCycle(false);
+  }, [canPickNextCycle]);
 
   const { data: myPredictionsData } = useQuery({
     queryKey: ["my-predictions", match.id, user?.id],

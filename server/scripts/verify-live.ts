@@ -9,7 +9,7 @@ function arg(name: string, fallback: string): string {
 const rawBase = (arg("url", process.env.LIVE_URL ?? "http://localhost:4000")).replace(/\/+$/, "");
 const matchId = arg("matchId", "demo");
 const clientCount = Number(arg("clients", "50"));
-const watchMs = Number(arg("durationMs", "25000"));
+const watchMs = Number(arg("durationMs", "300000")); // Default: 5 minutes
 const wsBase = rawBase.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
 
 function pct(values: number[], p: number): number {
@@ -36,11 +36,74 @@ function analyzeSeqs(seqs: number[]) {
   return { gaps, duplicates, outOfOrder };
 }
 
+async function measureSinceZeroReplay() {
+  console.log(`\n=== Measuring since=0 replay size & time on ${rawBase} ===`);
+  const restStart = performance.now();
+  const restRes = await fetch(`${rawBase}/api/matches/${encodeURIComponent(matchId)}/balls?since=0`);
+  if (!restRes.ok) {
+    throw new Error(`REST /balls?since=0 failed with HTTP ${restRes.status}`);
+  }
+  const rawBody = await restRes.text();
+  const restMs = Math.round(performance.now() - restStart);
+  const restBytes = Buffer.byteLength(rawBody, "utf8");
+  const parsed = JSON.parse(rawBody) as { balls: Array<{ seq: number }> };
+  const ballCount = parsed.balls.length;
+  const avgRestBytesPerBall = ballCount > 0 ? restBytes / ballCount : 0;
+
+  // Also measure WS since=0 replay time & raw payload bytes
+  let wsBytes = 0;
+  let wsBalls = 0;
+  const wsStart = performance.now();
+  const targetSeq = ballCount > 0 ? parsed.balls[parsed.balls.length - 1]!.seq : 0;
+  if (targetSeq > 0) {
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(`${wsBase}/ws?matchId=${encodeURIComponent(matchId)}&since=0`);
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error(`WS since=0 replay timeout after 60s (${wsBalls}/${targetSeq})`));
+      }, 60_000);
+      ws.on("message", (raw) => {
+        const str = raw.toString();
+        wsBytes += Buffer.byteLength(str, "utf8");
+        const ev = JSON.parse(str) as WsEvent;
+        if (ev.type === "ball") {
+          wsBalls += 1;
+          if (ev.seq >= targetSeq) {
+            clearTimeout(timer);
+            ws.close();
+            resolve();
+          }
+        }
+      });
+      ws.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
+  const wsMs = Math.round(performance.now() - wsStart);
+  const avgWsBytesPerBall = wsBalls > 0 ? wsBytes / wsBalls : 0;
+
+  // 24h projection at 1 ball every 2s = 43,200 balls/day
+  const ballsPerDay = 43_200;
+  const estRestMb24h = ((avgRestBytesPerBall * ballsPerDay) / (1024 * 1024)).toFixed(2);
+  const estWsMb24h = ((avgWsBytesPerBall * ballsPerDay) / (1024 * 1024)).toFixed(2);
+  const estWsSec24h = wsBalls > 0 ? ((wsMs / wsBalls) * ballsPerDay / 1000).toFixed(1) : "n/a";
+
+  console.log(`REST GET /balls?since=0: balls=${ballCount}, bytes=${restBytes} (${(restBytes / 1024).toFixed(1)} KB), avg=${avgRestBytesPerBall.toFixed(1)} B/ball, time=${restMs}ms`);
+  console.log(`WS /ws?since=0:          balls=${wsBalls}, bytes=${wsBytes} (${(wsBytes / 1024).toFixed(1)} KB), avg=${avgWsBytesPerBall.toFixed(1)} B/ball, time=${wsMs}ms`);
+  console.log(`24h projection (43,200 balls @ 1/2s): REST ~${estRestMb24h} MB, WS ~${estWsMb24h} MB, linear WS time ~${estWsSec24h}s`);
+}
+
 async function main() {
   console.log(`\n=== Live 50-Client WS Verification: ${rawBase} (match=${matchId}, clients=${clientCount}, duration=${watchMs / 1000}s) ===`);
 
   const health = await fetch(`${rawBase}/api/health`).then((r) => r.json());
   console.log("Health:", health);
+
+  await measureSinceZeroReplay();
+
+  if (watchMs <= 0) return;
 
   const matchesRes = (await fetch(`${rawBase}/api/matches`).then((r) => r.json())) as {
     matches: Array<{ id: string; scorecard: { lastSeq: number } }>;
@@ -49,7 +112,7 @@ async function main() {
   if (!target) throw new Error(`Match "${matchId}" not found on ${rawBase}`);
   const startSince = Math.max(0, target.scorecard.lastSeq - 3);
   const liveCutoffSeq = target.scorecard.lastSeq;
-  console.log(`Starting from since=${startSince} (current latest seq=${liveCutoffSeq}).`);
+  console.log(`Starting live 50-client watch from since=${startSince} (current latest seq=${liveCutoffSeq}).`);
 
   interface ClientState {
     seqs: number[];
@@ -102,14 +165,12 @@ async function main() {
   );
   console.log(`All ${sockets.length} clients connected.`);
 
-  // Run first half of watch duration, then drop 10 clients for 5s and reconnect with lastSeq!
+  // Drop 10 clients midway for 6s and reconnect with lastSeq
   await new Promise((r) => setTimeout(r, Math.round(watchMs / 2)));
   const droppedIndices = Array.from({ length: Math.min(10, clientCount) }, (_, i) => i);
-  console.log(`Dropping ${droppedIndices.length} clients for 5s to verify reconnect recovery...`);
-  for (const idx of droppedIndices) {
-    sockets[idx]!.close();
-  }
-  await new Promise((r) => setTimeout(r, 5000));
+  console.log(`Dropping ${droppedIndices.length} clients for 6s to verify reconnect recovery...`);
+  for (const idx of droppedIndices) sockets[idx]!.close();
+  await new Promise((r) => setTimeout(r, 6000));
   for (const idx of droppedIndices) {
     const st = states[idx]!;
     sockets[idx] = await connect(st.lastSeq, st);
