@@ -122,6 +122,15 @@ export interface ChatPinWsEvent {
   isPinned: boolean;
 }
 
+export interface TypingWsEvent {
+  type: "typing";
+  matchId: string;
+  userId: string;
+  userName: string;
+  isTyping: boolean;
+  expiresAt: number;
+}
+
 export type WsEvent =
   | BallWsEvent
   | CommentaryWsEvent
@@ -130,4 +139,5 @@ export type WsEvent =
   | FanCountWsEvent
   | ReactionWsEvent
   | PollUpdateWsEvent
-  | ChatPinWsEvent;
+  | ChatPinWsEvent
+  | TypingWsEvent;

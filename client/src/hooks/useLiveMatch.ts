@@ -25,6 +25,12 @@ export interface UseLiveMatchOptions {
   onLiveEvent?: (ev: BallWsEvent) => void;
 }
 
+export interface TypingUser {
+  userId: string;
+  userName: string;
+  expiresAt: number;
+}
+
 export interface UseLiveMatchState {
   balls: BallRecord[];
   fanCount: number;
@@ -33,10 +39,12 @@ export interface UseLiveMatchState {
   lastUpdatedAt: string | null;
   missedCount: number;
   catchUpQueue: BallRecord[];
+  typingUsers: TypingUser[];
   burst: BurstEvent | null;
   announcement: { politeness: "polite" | "assertive"; text: string; seq: number } | null;
   dismissCatchUp: () => void;
   consumeNextCatchUp: () => BallRecord | null;
+  sendTyping: (userName: string, isTyping: boolean, userId?: string) => void;
   clearBurst: () => void;
 }
 
@@ -68,6 +76,7 @@ export function useLiveMatch({
     initialBalls.length > 0 ? initialBalls[initialBalls.length - 1]!.timestamp : null
   );
   const [missedQueue, setMissedQueue] = useState<BallRecord[]>([]);
+  const [typingUsers, setTypingUsers] = useState<TypingUser[]>([]);
   const [burst, setBurst] = useState<BurstEvent | null>(null);
   const [announcement, setAnnouncement] = useState<{
     politeness: "polite" | "assertive";
@@ -374,6 +383,25 @@ export function useLiveMatch({
           return;
         }
 
+        if (ev.type === "typing") {
+          setTypingUsers((prev) => {
+            const now = Date.now();
+            const kept = prev.filter(
+              (u) => u.expiresAt > now && u.userId !== ev.userId
+            );
+            if (!ev.isTyping) return kept;
+            return [
+              ...kept,
+              {
+                userId: ev.userId,
+                userName: ev.userName,
+                expiresAt: Math.max(ev.expiresAt, now + 1000),
+              },
+            ].slice(-6);
+          });
+          return;
+        }
+
         if (ev.type === "prediction_scored") {
           onScoredRef.current?.();
         }
@@ -424,6 +452,43 @@ export function useLiveMatch({
     };
   }, [matchId, connectEnabled, flushMissedBanner, triggerFeedback]);
 
+  // Periodically prune expired ephemeral typing indicators.
+  useEffect(() => {
+    if (typingUsers.length === 0) return;
+    const t = window.setInterval(() => {
+      const now = Date.now();
+      setTypingUsers((prev) => {
+        const next = prev.filter((u) => u.expiresAt > now);
+        return next.length === prev.length ? prev : next;
+      });
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [typingUsers.length]);
+
+  const lastSentTypingRef = useRef<number>(0);
+  const sendTyping = useCallback(
+    (userName: string, isTyping: boolean, userId?: string) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const now = Date.now();
+      if (isTyping && now - lastSentTypingRef.current < 1400) return;
+      lastSentTypingRef.current = now;
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "typing",
+            userId: userId ?? "anon",
+            userName: userName.slice(0, 32),
+            isTyping,
+          })
+        );
+      } catch {
+        // non-fatal ephemeral frame
+      }
+    },
+    []
+  );
+
   const dismissCatchUp = useCallback(() => {
     setMissedQueue([]);
   }, []);
@@ -450,10 +515,12 @@ export function useLiveMatch({
     lastUpdatedAt,
     missedCount: missedQueue.length,
     catchUpQueue: missedQueue,
+    typingUsers,
     burst,
     announcement,
     dismissCatchUp,
     consumeNextCatchUp,
+    sendTyping,
     clearBurst,
   };
 }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { motion } from "framer-motion";
 import { Award, CheckCircle2, Target, Trophy, Zap } from "lucide-react";
 import type { BallRecord, MatchScorecard, MatchSummary, PublicUser } from "@krikbuzz/shared";
 import { api, ApiError, type LeaderboardEntry } from "../api/client";
@@ -28,6 +29,13 @@ export function PredictXView({
 }) {
   const queryClient = useQueryClient();
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
+  const [boardTab, setBoardTab] = useState<"match" | "global">("match");
+
+  const globalQuery = useQuery({
+    queryKey: ["leaderboard-global"],
+    queryFn: api.getGlobalLeaderboard,
+    enabled: boardTab === "global",
+  });
 
   const profileQuery = useQuery({
     queryKey: ["profile", user?.id],
@@ -69,6 +77,26 @@ export function PredictXView({
         eyebrow="Free Skill Arena · Zero Real-Money Betting"
         title="PredictX & Progression"
       />
+
+      {profile && (
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 tabular-nums">
+          {[
+            { label: "Total Points", val: profile.stats.totalPoints, tone: "text-[#C5F45B]" },
+            { label: "Accuracy", val: `${profile.stats.accuracyPct}%`, tone: "text-[#F5F7FA]" },
+            { label: "Exact / Scored", val: `${profile.stats.exactPredictions}/${profile.stats.scoredPredictions}`, tone: "text-[#F5F7FA]" },
+            { label: "Current / Best Streak", val: `${profile.currentStreak} / ${profile.bestStreak}`, tone: "text-[#FF7438]" },
+          ].map((stat) => (
+            <div key={stat.label} className="border border-[#2A323B] bg-[#171C22] p-3">
+              <span className="text-[10px] tracking-wider text-[#929BA7] uppercase">
+                {stat.label}
+              </span>
+              <div className={`mt-0.5 font-display text-2xl font-extrabold ${stat.tone}`}>
+                {stat.val}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Left: Active Prediction + History */}
@@ -187,7 +215,18 @@ export function PredictXView({
                 );
               })}
             </div>
-            {claimMsg && <p className="mt-2 text-[11px] text-[#C5F45B]">{claimMsg}</p>}
+            {claimMsg && (
+              <motion.p
+                key={claimMsg}
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.2 }}
+                role="status"
+                className="mt-2 border border-[#C5F45B]/50 bg-[#C5F45B]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#C5F45B]"
+              >
+                {claimMsg}
+              </motion.p>
+            )}
           </div>
 
           {/* Achievement Vault */}
@@ -228,17 +267,65 @@ export function PredictXView({
           </div>
         </div>
 
-        {/* Right: Match Leaderboard */}
+        {/* Right: Match / Global Standings */}
         <div className="space-y-3 lg:col-span-3">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[#929BA7] uppercase">
-            <Trophy className="h-3.5 w-3.5 text-[#C5F45B]" aria-hidden="true" />
-            Live Match Standings
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#929BA7] uppercase">
+              <Trophy className="h-3.5 w-3.5 text-[#C5F45B]" aria-hidden="true" />
+              Standings
+            </span>
+            <div className="flex gap-1" role="tablist" aria-label="Standings scope">
+              {(["match", "global"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={boardTab === t}
+                  onClick={() => setBoardTab(t)}
+                  className={`border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                    boardTab === t
+                      ? "border-[#C5F45B] bg-[#C5F45B]/15 text-[#C5F45B]"
+                      : "border-[#2A323B] bg-[#171C22] text-[#929BA7]"
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
           </div>
-          <LeaderboardPanel
-            entries={leaderboard}
-            loading={leaderboardLoading}
-            user={user}
-          />
+          {boardTab === "match" ? (
+            <LeaderboardPanel
+              entries={leaderboard}
+              loading={leaderboardLoading}
+              user={user}
+            />
+          ) : (
+            <div className="divide-y divide-[#2A323B] border border-[#2A323B] bg-[#171C22] text-xs tabular-nums">
+              {globalQuery.isLoading ? (
+                <p className="p-4 text-center text-[#929BA7]">Loading global rankings...</p>
+              ) : (globalQuery.data?.leaderboard ?? []).length === 0 ? (
+                <p className="p-4 text-center text-[#929BA7]">No global rankings yet.</p>
+              ) : (
+                globalQuery.data!.leaderboard.slice(0, 15).map((g) => (
+                  <div
+                    key={g.userId}
+                    className={`flex items-center justify-between px-3 py-2 ${
+                      g.userId === user?.id ? "bg-[#C5F45B]/10" : ""
+                    }`}
+                  >
+                    <span className="truncate text-[#F5F7FA]">
+                      <strong className="mr-1.5 text-[#C5F45B]">#{g.rank}</strong>
+                      {g.name}
+                      <span className="ml-1 text-[10px] text-[#65707D]">L{g.level}</span>
+                    </span>
+                    <span className="shrink-0 font-semibold text-[#F5F7FA]">
+                      {g.totalPoints}p · {g.xp}xp
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -11,10 +11,13 @@ import {
   Plus,
   LogIn,
   BarChart2,
+  Copy,
+  Check,
 } from "lucide-react";
 import { REACTION_CODES, type PublicUser, type ReactionCode } from "@krikbuzz/shared";
 import { api, ApiError, type ChatMessageItem, type PollItem } from "../api/client";
-import { FanAvatar, SectionHeader } from "./DesignPrimitives";
+import type { TypingUser } from "../hooks/useLiveMatch";
+import { FanAvatar, SectionHeader, XPProgressBar } from "./DesignPrimitives";
 
 export function FanZoneView({
   matchId,
@@ -22,6 +25,8 @@ export function FanZoneView({
   fanCount,
   reactions,
   polls,
+  typingUsers = [],
+  onTyping,
   user,
   token,
   onRequireAuth,
@@ -34,6 +39,8 @@ export function FanZoneView({
   fanCount: number;
   reactions: Record<string, number>;
   polls: PollItem[];
+  typingUsers?: TypingUser[];
+  onTyping?: (userName: string, isTyping: boolean, userId?: string) => void;
   user: PublicUser | null;
   token: string | null;
   onRequireAuth: () => void;
@@ -52,6 +59,14 @@ export function FanZoneView({
   const [newGroupName, setNewGroupName] = useState("");
   const [inviteInput, setInviteInput] = useState("");
   const [groupNotice, setGroupNotice] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  const profileQuery = useQuery({
+    queryKey: ["profile", user?.id],
+    queryFn: () => api.getProfile(token!),
+    enabled: Boolean(user && token),
+  });
+  const activeTypers = typingUsers.filter((t) => t.userId !== user?.id);
 
   const groupsQuery = useQuery({
     queryKey: ["groups", user?.id],
@@ -77,6 +92,7 @@ export function FanZoneView({
       const res = await api.sendChat(matchId, trimmed, token, replyTo?.id ?? null);
       setText("");
       setReplyTo(null);
+      onTyping?.(user.name, false, user.id);
       onMessageSent(res.message);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -183,6 +199,34 @@ export function FanZoneView({
           </span>
         }
       />
+
+      {/* Fan Identity Card (logged-in user) */}
+      {profileQuery.data?.profile && (
+        <div className="grid grid-cols-1 items-center gap-3 border border-[#2A323B] bg-[#171C22] p-3 sm:grid-cols-12">
+          <div className="flex items-center gap-2.5 sm:col-span-5">
+            <FanAvatar
+              name={profileQuery.data.profile.name}
+              avatarKey={profileQuery.data.profile.avatarKey}
+              size="md"
+            />
+            <div className="min-w-0">
+              <p className="truncate font-heading text-sm font-bold text-[#F5F7FA]">
+                {profileQuery.data.profile.name}
+              </p>
+              <p className="text-[10px] tabular-nums text-[#929BA7] uppercase">
+                {profileQuery.data.profile.favouriteTeam ?? "Neutral Fan"} ·{" "}
+                <span className="text-[#C5F45B]">
+                  {profileQuery.data.profile.stats.accuracyPct}% Acc
+                </span>{" "}
+                · Streak {profileQuery.data.profile.currentStreak}
+              </p>
+            </div>
+          </div>
+          <div className="sm:col-span-7">
+            <XPProgressBar {...profileQuery.data.profile.levelInfo} />
+          </div>
+        </div>
+      )}
 
       {/* Live Reaction Bar */}
       <div className="border border-[#2A323B] bg-[#171C22] p-3">
@@ -352,6 +396,16 @@ export function FanZoneView({
             </div>
           )}
 
+          {activeTypers.length > 0 && (
+            <p
+              aria-live="polite"
+              className="border-t border-[#2A323B] bg-[#11151A] px-3 py-1 text-[10px] font-medium text-[#C5F45B]"
+            >
+              {activeTypers.map((t) => t.userName).join(", ")}{" "}
+              {activeTypers.length === 1 ? "is" : "are"} typing...
+            </p>
+          )}
+
           {user && token ? (
             <form onSubmit={sendChat} className="flex items-center gap-2 border-t border-[#2A323B] bg-[#11151A] p-2">
               <label htmlFor="fanzone-chat-input" className="sr-only">
@@ -362,7 +416,12 @@ export function FanZoneView({
                 type="text"
                 maxLength={280}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setText(val);
+                  onTyping?.(user.name, val.trim().length > 0, user.id);
+                }}
+                onBlur={() => onTyping?.(user.name, false, user.id)}
                 placeholder="Talk cricket (EN/TA/HI moderated, 5 / 10 s)..."
                 className="min-w-0 flex-1 border border-[#2A323B] bg-[#090B0E] px-2.5 py-2 text-xs text-[#F5F7FA] placeholder:text-[#65707D]"
               />
@@ -503,9 +562,22 @@ export function FanZoneView({
                   <div key={g.id} className="border border-[#2A323B] bg-[#11151A] p-2.5 text-xs">
                     <div className="mb-1.5 flex items-center justify-between">
                       <span className="font-bold text-[#F5F7FA]">{g.name}</span>
-                      <span className="font-mono text-[10px] text-[#C5F45B]">
-                        Code: {g.inviteCode}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(g.inviteCode).catch(() => {});
+                          setCopiedCode(g.inviteCode);
+                          window.setTimeout(() => setCopiedCode(null), 1800);
+                        }}
+                        className="inline-flex items-center gap-1 border border-[#2A323B] bg-[#171C22] px-1.5 py-0.5 font-mono text-[10px] text-[#C5F45B] hover:border-[#C5F45B]"
+                      >
+                        {copiedCode === g.inviteCode ? (
+                          <Check className="h-2.5 w-2.5" />
+                        ) : (
+                          <Copy className="h-2.5 w-2.5" />
+                        )}
+                        {g.inviteCode}
+                      </button>
                     </div>
                     <div className="space-y-1">
                       {g.standings.slice(0, 5).map((s) => (

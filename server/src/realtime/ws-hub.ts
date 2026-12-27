@@ -25,9 +25,26 @@ interface ClientState {
   isAlive: boolean;
   replaying: boolean;
   lastReplayProgressAt: number;
+  lastTypingAt: number;
   buffer: WsEvent[];
   maxSentSeq: number;
   unsubscribe: () => void;
+}
+
+const TYPING_MIN_INTERVAL_MS = 1_200;
+const TYPING_TTL_MS = 3_500;
+const MAX_INCOMING_WS_BYTES = 1_024;
+
+function sanitizeDisplayName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F<>]/g, "").trim().slice(0, 32);
+  return cleaned.length >= 1 ? cleaned : null;
+}
+
+function sanitizeClientId(raw: unknown): string {
+  if (typeof raw !== "string") return "anon";
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+  return cleaned.length > 0 ? cleaned : "anon";
 }
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
@@ -467,6 +484,7 @@ export class WsHub {
       isAlive: true,
       replaying: true,
       lastReplayProgressAt: Date.now(),
+      lastTypingAt: 0,
       buffer: [],
       maxSentSeq: since,
       unsubscribe: () => {},
@@ -484,6 +502,9 @@ export class WsHub {
 
     ws.on("pong", () => {
       client.isAlive = true;
+    });
+    ws.on("message", (raw) => {
+      void this.handleIncomingMessage(client, raw);
     });
     ws.on("close", () => this.cleanupClient(client));
     ws.on("error", () => this.cleanupClient(client));
@@ -611,6 +632,54 @@ export class WsHub {
       }
     } finally {
       this.backfilling.delete(matchId);
+    }
+  }
+
+  private async handleIncomingMessage(
+    client: ClientState,
+    raw: unknown
+  ): Promise<void> {
+    if (client.ws.readyState !== WebSocket.OPEN) return;
+    const text =
+      typeof raw === "string"
+        ? raw
+        : Buffer.isBuffer(raw)
+          ? raw.toString("utf8")
+          : "";
+    if (!text || text.length > MAX_INCOMING_WS_BYTES) return;
+
+    let parsed: Record<string, unknown>;
+    try {
+      const json: unknown = JSON.parse(text);
+      if (!json || typeof json !== "object") return;
+      parsed = json as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    // Ephemeral match-specific typing indicator (validated, rate-limited, never persisted to DB).
+    if (parsed.type === "typing") {
+      const now = Date.now();
+      const isTyping = Boolean(parsed.isTyping);
+      if (isTyping && now - client.lastTypingAt < TYPING_MIN_INTERVAL_MS) {
+        return;
+      }
+      const userName = sanitizeDisplayName(parsed.userName);
+      if (!userName) return;
+      client.lastTypingAt = now;
+      const event: WsEvent = {
+        type: "typing",
+        matchId: client.matchId,
+        userId: sanitizeClientId(parsed.userId),
+        userName,
+        isTyping,
+        expiresAt: now + TYPING_TTL_MS,
+      };
+      try {
+        await this.eventBus.publish(client.matchId, event);
+      } catch {
+        // Non-fatal ephemeral signal; never disrupt match delivery.
+      }
     }
   }
 

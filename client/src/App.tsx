@@ -1141,6 +1141,8 @@ export function App() {
                   fanCount={live.fanCount}
                   reactions={reactions}
                   polls={polls}
+                  typingUsers={live.typingUsers}
+                  onTyping={live.sendTyping}
                   user={auth.user}
                   token={auth.token}
                   onRequireAuth={() => setAuthOpen(true)}
