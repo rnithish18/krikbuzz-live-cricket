@@ -1,5 +1,35 @@
-import "dotenv/config";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
 import { z } from "zod";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_ENV_PATH = path.resolve(__dirname, "../../../.env");
+
+/**
+ * Load environment files safely without overwriting already-set env variables:
+ * 1. Current working directory .env (e.g., server/.env) takes precedence over root .env.
+ * 2. Repository root .env acts as a fallback for variables missing from server/.env (e.g., AI keys).
+ * Real process.env variables (such as Render secrets) always win because override is false.
+ */
+export function loadEnvFiles(
+  cwdEnvPath = path.resolve(process.cwd(), ".env"),
+  rootEnvPath = ROOT_ENV_PATH
+): { loaded: string[] } {
+  const loaded: string[] = [];
+  if (fs.existsSync(cwdEnvPath)) {
+    dotenv.config({ path: cwdEnvPath, override: false });
+    loaded.push("cwd/.env");
+  }
+  if (rootEnvPath !== cwdEnvPath && fs.existsSync(rootEnvPath)) {
+    dotenv.config({ path: rootEnvPath, override: false });
+    loaded.push("root/.env");
+  }
+  return { loaded };
+}
+
+loadEnvFiles();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),

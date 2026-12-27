@@ -455,7 +455,8 @@ export function createLlmClient(config: LlmConfig): LlmClient {
     let prevFailReason = "";
     let prevProvider: LlmProvider | null = null;
 
-    for (const provider of order) {
+    for (let i = 0; i < order.length; i += 1) {
+      const provider = order[i]!;
       const st = states[provider];
       if (!st.configured) {
         if (!prevFailReason) {
@@ -489,6 +490,16 @@ export function createLlmClient(config: LlmConfig): LlmClient {
         continue;
       }
 
+      // Reserve 40% of the remaining timeout budget if an eligible fallback provider follows,
+      // so a stalled primary never starves fallback execution.
+      const hasEligibleFallback = order.slice(i + 1).some((next) => {
+        const ns = states[next];
+        return ns.configured && ns.cooldownUntil <= now && ns.circuitOpenUntil <= now;
+      });
+      const attemptTimeoutMs = hasEligibleFallback
+        ? Math.max(300, Math.floor(remaining * 0.6))
+        : remaining;
+
       if (prevProvider && prevProvider !== provider && prevFailReason) {
         totalFallbacks += 1;
         console.warn(
@@ -498,7 +509,7 @@ export function createLlmClient(config: LlmConfig): LlmClient {
 
       st.calls += 1;
       try {
-        const text = await invokeProvider(provider, req, remaining);
+        const text = await invokeProvider(provider, req, attemptTimeoutMs);
         recordSuccess(provider);
         return {
           text,
