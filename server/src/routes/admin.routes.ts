@@ -22,13 +22,24 @@ export interface AdminRouterDeps {
   wsHub: WsHub;
   llm: LlmClient;
   vapidConfigured: boolean;
+  busMode?: string;
+  simulatorEnabled?: boolean;
   requireAuth: RequestHandler;
   requireAdmin: RequestHandler;
 }
 
 export function createAdminRouter(deps: AdminRouterDeps): Router {
-  const { prisma, matches, wsHub, llm, vapidConfigured, requireAuth, requireAdmin } =
-    deps;
+  const {
+    prisma,
+    matches,
+    wsHub,
+    llm,
+    vapidConfigured,
+    busMode,
+    simulatorEnabled,
+    requireAuth,
+    requireAdmin,
+  } = deps;
   const router = Router();
 
   // Protect EVERY administrative route server-side from database role.
@@ -48,6 +59,7 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
         scoredPredictions,
         totalChat,
         openReports,
+        pushSubscriptions,
       ] = await Promise.all([
         matches.listMatches(),
         prisma.user.count(),
@@ -56,6 +68,7 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
         prisma.prediction.count({ where: { status: "SCORED" } }),
         prisma.chatMessage.count(),
         prisma.chatReport.count({ where: { status: "OPEN" } }),
+        prisma.pushSubscription.count(),
       ]);
 
       const demo = matchList.find((m) => m.id === DEMO_MATCH_ID) ?? matchList[0] ?? null;
@@ -66,6 +79,8 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
           uptimeSec: Math.round(process.uptime()),
           connectedFansDemo: demo ? wsHub.getFanCount(demo.id) : 0,
           vapidPushConfigured: vapidConfigured,
+          busMode: busMode ?? "unknown",
+          simulatorEnabled: simulatorEnabled ?? true,
         },
         counts: {
           users: totalUsers,
@@ -74,6 +89,7 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
           scoredPredictions,
           chatMessages: totalChat,
           openReports,
+          pushSubscriptions,
         },
         matches: matchList,
         ai: llm.getStatus(),

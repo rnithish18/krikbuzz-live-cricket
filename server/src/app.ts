@@ -19,6 +19,7 @@ import { createHealthRouter } from "./routes/health.routes.js";
 import { createMatchRouter } from "./routes/match.routes.js";
 import { createPlatformRouter } from "./routes/platform.routes.js";
 import { createPredictionRouter } from "./routes/prediction.routes.js";
+import { createPushRouter } from "./routes/push.routes.js";
 import type { AskService } from "./services/ai/ask.service.js";
 import type { LlmClient } from "./services/ai/llm.js";
 import type { SummaryService } from "./services/ai/summary.service.js";
@@ -29,6 +30,7 @@ import type { ChatModerator } from "./services/chat/moderation.js";
 import type { ChatRateLimiter } from "./services/chat/rate-limiter.js";
 import type { MatchRepository } from "./services/match/match.repository.js";
 import type { PredictionService } from "./services/predictions/prediction.service.js";
+import type { PushService } from "./services/push/push.service.js";
 import type { MatchSimulator } from "./services/simulator/simulator.service.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -50,6 +52,7 @@ export interface AppDependencies {
   prisma?: PrismaClient;
   llm?: LlmClient;
   reactionLimiter?: ChatRateLimiter;
+  pushService?: PushService;
   bcryptRounds?: number;
   clientDistDir?: string;
 }
@@ -171,12 +174,18 @@ export function createApp(deps: AppDependencies): Express {
         wsHub: deps.wsHub,
         llm: deps.llm,
         vapidConfigured: Boolean(
-          deps.config.VAPID_PUBLIC_KEY?.trim() && deps.config.VAPID_PRIVATE_KEY?.trim()
+          deps.pushService?.enabled ??
+            (deps.config.VAPID_PUBLIC_KEY?.trim() && deps.config.VAPID_PRIVATE_KEY?.trim())
         ),
+        busMode: deps.eventBus.mode,
+        simulatorEnabled: deps.config.SIMULATOR_ENABLED,
         requireAuth,
         requireAdmin: requireRole("admin"),
       })
     );
+  }
+  if (deps.pushService) {
+    app.use("/api/push", createPushRouter(deps.pushService, authService));
   }
 
   app.use("/api", (_req, res) => {

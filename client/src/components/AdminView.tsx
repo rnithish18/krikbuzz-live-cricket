@@ -151,13 +151,14 @@ export function AdminView({
 
       {/* System Metrics */}
       {ov && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 tabular-nums">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7 tabular-nums">
           {[
             { label: "Live Fans", val: ov.system.connectedFansDemo, tone: "text-[#C5F45B]" },
             { label: "Total Balls", val: ov.counts.balls, tone: "text-[#F5F7FA]" },
             { label: "Users", val: ov.counts.users, tone: "text-[#F5F7FA]" },
             { label: "Predictions", val: ov.counts.predictions, tone: "text-[#F5F7FA]" },
             { label: "Chat Msgs", val: ov.counts.chatMessages, tone: "text-[#F5F7FA]" },
+            { label: "Push Subs", val: ov.counts.pushSubscriptions ?? 0, tone: ov.system.vapidPushConfigured ? "text-[#C5F45B]" : "text-[#929BA7]" },
             { label: "Open Reports", val: ov.counts.openReports, tone: ov.counts.openReports > 0 ? "text-[#FF7438]" : "text-[#C5F45B]" },
           ].map((m) => (
             <div key={m.label} className="border border-[#2A323B] bg-[#171C22] p-3">
@@ -180,7 +181,9 @@ export function AdminView({
             </span>
             <span className="text-[11px] text-[#929BA7]">
               Primary: <strong className="text-[#C5F45B] uppercase">{ov.ai.primaryProvider}</strong> · Fallback:{" "}
-              <strong className="text-[#F5F7FA] uppercase">{ov.ai.fallbackProvider}</strong> · Web Push VAPID:{" "}
+              <strong className="text-[#F5F7FA] uppercase">{ov.ai.fallbackProvider}</strong> · Bus:{" "}
+              <strong className="text-[#F5F7FA] uppercase">{ov.system.busMode ?? "n/a"}</strong> · Uptime:{" "}
+              <strong className="tabular-nums text-[#F5F7FA]">{ov.system.uptimeSec}s</strong> · Web Push VAPID:{" "}
               <strong className={ov.system.vapidPushConfigured ? "text-[#C5F45B]" : "text-[#FF7438]"}>
                 {ov.system.vapidPushConfigured ? "Configured" : "Not configured"}
               </strong>

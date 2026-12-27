@@ -94,7 +94,41 @@ export function ProfileView({
       return;
     }
     const perm = await Notification.requestPermission();
-    setMsg(`Notification permission: ${perm}.`);
+    if (perm !== "granted") {
+      setMsg(`Notification permission: ${perm}.`);
+      return;
+    }
+    try {
+      const cfg = await api.getPushPublicKey();
+      if (!cfg.enabled || !cfg.publicKey || !("serviceWorker" in navigator)) {
+        setMsg("Browser alerts enabled (in-tab). Server Web Push awaits VAPID keys on the server.");
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const padding = "=".repeat((4 - (cfg.publicKey.length % 4)) % 4);
+      const b64 = (cfg.publicKey + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawKey = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: rawKey,
+      });
+      const json = sub.toJSON();
+      if (json.endpoint && json.keys?.p256dh && json.keys?.auth) {
+        await api.subscribePush(
+          {
+            endpoint: json.endpoint,
+            keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+            notifyWickets: prefs.notifyWickets !== false,
+            notifyInnings: prefs.notifyInnings !== false,
+            notifyMatch: prefs.notifyPredictions !== false,
+          },
+          token
+        );
+        setMsg("Subscribed to server Web Push alerts (works with tab closed).");
+      }
+    } catch (err) {
+      setMsg(err instanceof Error ? `Push setup note: ${err.message}` : "Browser alerts granted.");
+    }
   };
 
   return (

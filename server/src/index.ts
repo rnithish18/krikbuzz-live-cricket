@@ -15,6 +15,7 @@ import { ChatModerator } from "./services/chat/moderation.js";
 import { HybridChatRateLimiter } from "./services/chat/rate-limiter.js";
 import { PrismaMatchRepository } from "./services/match/match.repository.js";
 import { PredictionService } from "./services/predictions/prediction.service.js";
+import { PushService } from "./services/push/push.service.js";
 import { MatchSimulator } from "./services/simulator/simulator.service.js";
 
 async function main() {
@@ -39,6 +40,11 @@ async function main() {
   });
 
   const predictions = new PredictionService(prisma, eventBus);
+  const pushService = new PushService(prisma, {
+    publicKey: config.VAPID_PUBLIC_KEY,
+    privateKey: config.VAPID_PRIVATE_KEY,
+    subject: config.VAPID_SUBJECT,
+  });
   const chatRepo = new PrismaChatRepository(prisma);
   const chatRateLimiter = await HybridChatRateLimiter.create(config.REDIS_URL, 5, 10_000);
   const askLlmLimiter = await HybridChatRateLimiter.create(config.REDIS_URL, 10, 60_000);
@@ -79,6 +85,45 @@ async function main() {
           .generateInningsSummary(ball.matchId, ball.cycle, ball.innings, completedCycleBalls)
           .catch((err) => console.error("[summary] failed:", err));
       }
+      if (event.isWicket) {
+        void pushService
+          .dispatch({
+            kind: "wicket",
+            matchId: event.matchId,
+            cycle: event.cycle,
+            innings: event.innings,
+            title: "KRIKBUZZ LIVE · WICKET",
+            body: `${event.batter} out off ${event.bowler} (${event.over}.${event.ballNumber})`,
+            tag: `kb-wkt-${event.matchId}`,
+          })
+          .catch(() => {});
+      }
+      if (inningsCompleted) {
+        void pushService
+          .dispatch({
+            kind: "innings_end",
+            matchId: event.matchId,
+            cycle: event.cycle,
+            innings: event.innings,
+            title: "KRIKBUZZ LIVE · Innings Complete",
+            body: `Innings ${event.innings} finished in Cycle ${event.cycle}.`,
+            tag: `kb-inn-${event.cycle}-${event.innings}`,
+          })
+          .catch(() => {});
+      }
+      if (cycleCompleted) {
+        void pushService
+          .dispatch({
+            kind: "match_end",
+            matchId: event.matchId,
+            cycle: event.cycle,
+            innings: event.innings,
+            title: "KRIKBUZZ LIVE · Match Complete",
+            body: `Cycle ${event.cycle} finished — next cycle starts now.`,
+            tag: `kb-cycle-${event.cycle}`,
+          })
+          .catch(() => {});
+      }
       if (inningsCompleted || cycleCompleted || ball.ballNumber === 1) {
         await predictions.recoverUnscoredPredictions(ball.matchId);
       }
@@ -101,6 +146,7 @@ async function main() {
     prisma,
     llm,
     reactionLimiter,
+    pushService,
   });
   const server = http.createServer(app);
   wsHub.attach(server);

@@ -277,6 +277,8 @@ export interface AdminOverviewResponse {
     uptimeSec: number;
     connectedFansDemo: number;
     vapidPushConfigured: boolean;
+    busMode?: string;
+    simulatorEnabled?: boolean;
   };
   counts: {
     users: number;
@@ -285,6 +287,7 @@ export interface AdminOverviewResponse {
     scoredPredictions: number;
     chatMessages: number;
     openReports: number;
+    pushSubscriptions?: number;
   };
   matches: MatchSummary[];
   ai: AdminAiStatus;
@@ -546,4 +549,26 @@ export const api = {
     ),
   adminUsers: (token: string) =>
     apiFetch<{ users: AdminUserItem[] }>("/api/admin/users", {}, token),
+  getPushPublicKey: () =>
+    apiFetch<{ enabled: boolean; publicKey: string | null }>("/api/push/public-key"),
+  subscribePush: (
+    payload: {
+      endpoint: string;
+      keys: { p256dh: string; auth: string };
+      notifyWickets?: boolean;
+      notifyInnings?: boolean;
+      notifyMatch?: boolean;
+    },
+    token?: string | null
+  ) =>
+    apiFetch<{ subscription: { id: string } }>(
+      "/api/push/subscribe",
+      { method: "POST", body: JSON.stringify(payload) },
+      token
+    ),
+  unsubscribePush: (endpoint: string) =>
+    apiFetch<{ removed: number }>("/api/push/subscribe", {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint }),
+    }),
 };
