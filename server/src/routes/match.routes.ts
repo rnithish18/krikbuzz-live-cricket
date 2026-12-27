@@ -35,6 +35,7 @@ export function createMatchRouter(
           );
           return {
             ...match,
+            cycleStartSeq: balls[0]?.seq ?? null,
             scorecard: reduce(balls, match.currentCycle),
           };
         })

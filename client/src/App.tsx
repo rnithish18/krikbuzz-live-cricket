@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -80,9 +80,20 @@ export function App() {
     null;
   const matchId = match?.id ?? DEMO_MATCH_ID;
 
+  // Capture cold-load cursor at the start of the current cycle so the first REST/WS load
+  // skips earlier completed cycles while keeping every row and the API contract unchanged.
+  const initialSinceRef = useRef<number | null>(null);
+  if (match && initialSinceRef.current === null) {
+    initialSinceRef.current =
+      match.cycleStartSeq && match.cycleStartSeq > 0
+        ? match.cycleStartSeq - 1
+        : 0;
+  }
+  const initialSince = initialSinceRef.current ?? 0;
+
   const ballsQuery = useQuery({
     queryKey: ["balls-initial", matchId],
-    queryFn: () => api.getBallsSince(matchId, 0),
+    queryFn: () => api.getBallsSince(matchId, initialSince),
     enabled: Boolean(match),
   });
 
@@ -131,6 +142,8 @@ export function App() {
   const live = useLiveMatch({
     matchId,
     initialBalls: ballsQuery.data?.balls ?? [],
+    initialSince,
+    connectEnabled: Boolean(match) && (ballsQuery.isFetched || ballsQuery.isError),
     onChat: appendChatUnique,
     onPredictionScored: handlePredictionScored,
   });

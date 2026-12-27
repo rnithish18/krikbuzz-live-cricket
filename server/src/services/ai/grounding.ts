@@ -157,6 +157,7 @@ export interface GroundingFacts {
   allowDotWord?: boolean;
   allowBoundaryWord?: boolean;
   allowMaximumWord?: boolean;
+  allowWicketWord?: boolean;
 }
 
 export interface GroundingCheckResult {
@@ -216,6 +217,7 @@ export function buildBallFacts(
     allowDotWord: total === 0 && !ball.isWicket,
     allowBoundaryWord: ball.batterRuns === 4 || ball.batterRuns === 6,
     allowMaximumWord: ball.batterRuns === 6,
+    allowWicketWord: ball.isWicket,
   };
 }
 
@@ -279,6 +281,39 @@ export function validateGroundedLine(
     if ((tok === "maximum" || tok === "sixer" || tok === "six" || tok === "sixes") && facts.allowMaximumWord === false) {
       return { valid: false, reason: `ungrounded number word "${tok}"` };
     }
+    if (facts.allowWicketWord === false) {
+      if (
+        (tok === "wicket" || tok === "wickets") &&
+        prev !== "no" &&
+        prev !== "zero"
+      ) {
+        return { valid: false, reason: `ungrounded wicket word "${tok}"` };
+      }
+      if (
+        tok === "dismissed" ||
+        tok === "dismissal" ||
+        tok === "caught" ||
+        tok === "lbw" ||
+        tok === "stumped" ||
+        tok === "departs" ||
+        tok === "gone"
+      ) {
+        return { valid: false, reason: `ungrounded wicket word "${tok}"` };
+      }
+      if (tok === "out") {
+        const next = wordTokens[i + 1];
+        if (
+          next !== "of" &&
+          next !== "to" &&
+          next !== "on" &&
+          next !== "near" &&
+          next !== "wide" &&
+          next !== "through"
+        ) {
+          return { valid: false, reason: 'ungrounded dismissal word "out"' };
+        }
+      }
+    }
     if (tok in NUMBER_WORDS) {
       const val = NUMBER_WORDS[tok]!;
       // Allow "no one" (idiom referring to fielders/people, not 1 run).
@@ -290,6 +325,15 @@ export function validateGroundedLine(
         return { valid: false, reason: `ungrounded number word "${tok}" (${val})` };
       }
     }
+  }
+
+  if (
+    facts.allowWicketWord === false &&
+    (/\b(?:is|gets|got|was|clean)\s+bowled\b(?!\s+(?:a\s+(?:wide|dot|no[\s-]ball|bouncer|yorker|slower)|short|full|wide|well|tight))/i.test(lowered) ||
+      /\bbowled\s+(?:him|her)\b/i.test(lowered) ||
+      /\brun[-\s]+out\b/i.test(lowered))
+  ) {
+    return { valid: false, reason: "ungrounded dismissal phrase on non-wicket ball" };
   }
 
   // 3. Other known roster player names (rejected regardless of capitalization or sentence position).

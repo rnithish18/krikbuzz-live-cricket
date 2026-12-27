@@ -15,6 +15,8 @@ export interface BurstEvent {
 export interface UseLiveMatchOptions {
   matchId: string;
   initialBalls: BallRecord[];
+  initialSince?: number;
+  connectEnabled?: boolean;
   onChat?: (msg: ChatMessageItem) => void;
   onPredictionScored?: () => void;
 }
@@ -42,6 +44,8 @@ function buildWsUrl(matchId: string, since: number): string {
 export function useLiveMatch({
   matchId,
   initialBalls,
+  initialSince = 0,
+  connectEnabled = true,
   onChat,
   onPredictionScored,
 }: UseLiveMatchOptions): UseLiveMatchState {
@@ -71,6 +75,7 @@ export function useLiveMatch({
   const burstIdRef = useRef<number>(0);
   const onChatRef = useRef(onChat);
   const onScoredRef = useRef(onPredictionScored);
+  const initialSinceRef = useRef(initialSince);
   const wsRef = useRef<WebSocket | null>(null);
   const retryTimerRef = useRef<number | null>(null);
   const retryDelayRef = useRef<number>(600);
@@ -78,6 +83,7 @@ export function useLiveMatch({
 
   onChatRef.current = onChat;
   onScoredRef.current = onPredictionScored;
+  initialSinceRef.current = initialSince;
 
   // Hydrate initial DB balls once (never overwriting newer live WS balls).
   useEffect(() => {
@@ -175,6 +181,7 @@ export function useLiveMatch({
   }, []);
 
   useEffect(() => {
+    if (!connectEnabled) return;
     let disposed = false;
 
     const clearRetry = () => {
@@ -191,8 +198,8 @@ export function useLiveMatch({
         return;
       }
 
-      const since = lastSeqRef.current;
-      const isReconnect = since > 0;
+      const since = Math.max(lastSeqRef.current, initialSinceRef.current);
+      const isReconnect = lastSeqRef.current > 0;
       setStatus(isReconnect ? "reconnecting" : "connecting");
       reconnectingRef.current = isReconnect;
       missedBurstRef.current = [];
@@ -353,7 +360,7 @@ export function useLiveMatch({
       window.removeEventListener("offline", handleOffline);
       wsRef.current?.close();
     };
-  }, [matchId, flushMissedBanner, triggerFeedback]);
+  }, [matchId, connectEnabled, flushMissedBanner, triggerFeedback]);
 
   const dismissCatchUp = useCallback(() => {
     setMissedQueue([]);

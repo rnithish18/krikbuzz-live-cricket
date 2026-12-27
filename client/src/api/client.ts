@@ -8,6 +8,7 @@ import type {
 import type { MatchScorecard } from "@krikbuzz/shared";
 
 export interface MatchWithScorecard extends MatchSummary {
+  cycleStartSeq?: number | null;
   scorecard: MatchScorecard;
 }
 

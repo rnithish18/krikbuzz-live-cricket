@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import compression from "compression";
 import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
@@ -83,6 +84,7 @@ export function createApp(deps: AppDependencies): Express {
       credentials: true,
     })
   );
+  app.use(compression());
   app.use(express.json({ limit: "64kb" }));
 
   app.use("/api", createHealthRouter());

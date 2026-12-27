@@ -52,6 +52,7 @@ const COMMENTARY_SYSTEM_PROMPT = [
   "Input is a JSON array of 4 deliveries. For EACH delivery return exactly one short broadcast line (max 16 words).",
   "CRITICAL GROUNDING RULE: use ONLY the batter, bowler, nonStriker, extraType, wicket, and exact run numbers in that single delivery.",
   "Never mention any other player name, match total, strike rate, previous ball, or number not in that delivery (including spelled-out numbers like 'four', 'six', 'fifty', 'hundred').",
+  "Never say 'out' or 'wicket' on a non-wicket ball, and avoid 'again' or 'another' referencing previous balls.",
   "No emojis. Reply strictly with a JSON array: [{\"seq\":<number>,\"line\":\"<string>\"}].",
 ].join(" ");
 

@@ -1,10 +1,17 @@
 import express from "express";
+import compression from "compression";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
+import type { BallRecord, MatchSummary } from "@krikbuzz/shared";
 import { InMemoryEventBus } from "../realtime/event-bus.js";
-import { PredictionService } from "../services/predictions/prediction.service.js";
+import { createMatchRouter } from "../routes/match.routes.js";
 import { createPredictionRouter } from "../routes/prediction.routes.js";
+import { buildBallFacts, validateGroundedLine } from "../services/ai/grounding.js";
+import type { MatchRepository } from "../services/match/match.repository.js";
+import { PredictionService } from "../services/predictions/prediction.service.js";
+import type { MatchSimulator } from "../services/simulator/simulator.service.js";
+import { ALL_SIM_PLAYERS } from "../services/simulator/simulator.service.js";
 
 function buildCrowdTestApp(opts: {
   matchExists: boolean;
@@ -128,5 +135,168 @@ describe("Phase 5.5 — Crowd Meter reveal-after-lock regression", () => {
         "11+": 3,
       },
     });
+  });
+});
+
+describe("Phase 5.5 live audit — non-wicket dismissal grounding guard", () => {
+  const dotBall: BallRecord = {
+    matchId: "demo",
+    seq: 295,
+    cycle: 2,
+    innings: 1,
+    over: 8,
+    ballNumber: 4,
+    batter: "R. Menon",
+    nonStriker: "S. Kulkarni",
+    bowler: "V. Malhotra",
+    batterRuns: 0,
+    extraType: "NONE",
+    extraRuns: 0,
+    isWicket: false,
+    dismissalType: null,
+    strikerOut: true,
+    timestamp: "2026-12-27T03:41:00.000Z",
+  };
+
+  it("rejects hallucinated 'out' / 'clean bowled' lines on non-wicket deliveries (live seq=295)", () => {
+    const facts = buildBallFacts(dotBall, ALL_SIM_PLAYERS);
+    expect(
+      validateGroundedLine(
+        "R. Menon again out, no runs, no extra, total 0 runs.",
+        facts
+      ).valid
+    ).toBe(false);
+    expect(
+      validateGroundedLine("R. Menon clean bowled by V. Malhotra.", facts).valid
+    ).toBe(false);
+    expect(
+      validateGroundedLine("WICKET for V. Malhotra against R. Menon.", facts).valid
+    ).toBe(false);
+  });
+
+  it("allows 'out of' phrasing on non-wicket balls and dismissal words on wicket balls", () => {
+    const singleBall: BallRecord = { ...dotBall, seq: 296, batterRuns: 1 };
+    expect(
+      validateGroundedLine(
+        "R. Menon taps it out of the ring for 1 run off V. Malhotra.",
+        buildBallFacts(singleBall, ALL_SIM_PLAYERS)
+      ).valid
+    ).toBe(true);
+
+    expect(
+      validateGroundedLine(
+        "R. Menon scores zero off V. Malhotra, no wicket.",
+        buildBallFacts(dotBall, ALL_SIM_PLAYERS)
+      ).valid
+    ).toBe(true);
+
+    expect(
+      validateGroundedLine(
+        "R. Menon is bowled a wide, V. Malhotra adds one extra run.",
+        buildBallFacts(
+          { ...dotBall, extraType: "WIDE", extraRuns: 1 },
+          ALL_SIM_PLAYERS
+        )
+      ).valid
+    ).toBe(true);
+
+    const wicketBall: BallRecord = {
+      ...dotBall,
+      seq: 297,
+      isWicket: true,
+      dismissalType: "CAUGHT",
+    };
+    expect(
+      validateGroundedLine(
+        "R. Menon is out, caught off V. Malhotra.",
+        buildBallFacts(wicketBall, ALL_SIM_PLAYERS)
+      ).valid
+    ).toBe(true);
+  });
+});
+
+describe("Phase 5.5 live audit — REST gzip compression & cycleStartSeq", () => {
+  const sampleMatch: MatchSummary = {
+    id: "demo",
+    name: "Apex vs Metro",
+    tournament: "Simulated T20",
+    teamA: "Apex Strikers",
+    teamB: "Metro Titans",
+    teamAShort: "APX",
+    teamBShort: "MTT",
+    oversPerInnings: 20,
+    isSimulated: true,
+    label: "simulated",
+    status: "LIVE",
+    currentCycle: 2,
+    currentInnings: 1,
+    battingTeam: "Apex Strikers",
+    bowlingTeam: "Metro Titans",
+    simulatorEnabled: true,
+  };
+
+  const makeBall = (seq: number, cycle: number): BallRecord => ({
+    matchId: "demo",
+    seq,
+    cycle,
+    innings: 1,
+    over: 1,
+    ballNumber: ((seq - 1) % 6) + 1,
+    batter: "A. Rao",
+    nonStriker: "K. Verma",
+    bowler: "G. Bhatia",
+    batterRuns: 1,
+    extraType: "NONE",
+    extraRuns: 0,
+    isWicket: false,
+    dismissalType: null,
+    strikerOut: true,
+    commentary: `1.${((seq - 1) % 6) + 1} A. Rao takes 1 off G. Bhatia.`,
+    commentarySource: "TEMPLATE",
+    timestamp: "2026-12-27T03:41:00.000Z",
+  });
+
+  const allBalls = [
+    ...Array.from({ length: 12 }, (_, i) => makeBall(i + 1, 1)),
+    ...Array.from({ length: 6 }, (_, i) => makeBall(i + 13, 2)),
+  ];
+
+  const matchRepo = {
+    listMatches: vi.fn(async () => [sampleMatch]),
+    getMatch: vi.fn(async (id: string) => (id === "demo" ? sampleMatch : null)),
+    getBallsForCycle: vi.fn(async (_id: string, cycle: number) =>
+      allBalls.filter((b) => b.cycle === cycle)
+    ),
+    getBallsSince: vi.fn(async (_id: string, since: number) =>
+      allBalls.filter((b) => b.seq > since)
+    ),
+  } as unknown as MatchRepository;
+
+  const app = express();
+  app.use(compression());
+  app.use(express.json());
+  app.use(
+    "/api/matches",
+    createMatchRouter(
+      matchRepo,
+      {} as MatchSimulator,
+      (_req, _res, next) => next(),
+      (_req, _res, next) => next()
+    )
+  );
+
+  it("exposes additive cycleStartSeq on GET /api/matches while keeping since=0 contract intact", async () => {
+    const matchesRes = await request(app).get("/api/matches");
+    expect(matchesRes.status).toBe(200);
+    expect(matchesRes.body.matches[0].cycleStartSeq).toBe(13);
+
+    const since0 = await request(app)
+      .get("/api/matches/demo/balls?since=0")
+      .set("Accept-Encoding", "gzip");
+    expect(since0.status).toBe(200);
+    expect(since0.headers["content-encoding"]).toBe("gzip");
+    expect(since0.body.balls).toHaveLength(18);
+    expect(since0.body.balls[0].seq).toBe(1);
+    expect(since0.body.balls[17].seq).toBe(18);
   });
 });
