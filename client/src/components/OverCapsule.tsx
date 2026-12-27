@@ -57,8 +57,10 @@ export function OverCapsule({
   const inInnings2 = scorecard.currentInnings === 2;
   const nextSameInningsOver = currentOverNum + 1;
   const defaultTarget =
-    inInnings2 && nextSameInningsOver > match.oversPerInnings
-      ? { cycle: scorecard.cycle + 1, innings: 1, over: OVER_START, label: `Cycle ${scorecard.cycle + 1} · Inn 1 Ov ${OVER_START}` }
+    nextSameInningsOver > match.oversPerInnings
+      ? inInnings2
+        ? { cycle: scorecard.cycle + 1, innings: 1, over: OVER_START, label: `Cycle ${scorecard.cycle + 1} · Inn 1 Ov ${OVER_START}` }
+        : { cycle: scorecard.cycle, innings: 2, over: OVER_START, label: `Inn 2 · Ov ${OVER_START}` }
       : { cycle: scorecard.cycle, innings: scorecard.currentInnings, over: nextSameInningsOver, label: `Inn ${scorecard.currentInnings} · Ov ${nextSameInningsOver}` };
 
   const [pickNextCycle, setPickNextCycle] = useState(false);

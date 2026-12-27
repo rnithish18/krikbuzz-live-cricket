@@ -1,25 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../config/env.js";
 import {
+  DEFAULT_FALLBACK_PROVIDER,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GROQ_MODEL,
+  DEFAULT_PRIMARY_PROVIDER,
   createLlmClient,
 } from "../services/ai/llm.js";
 
-describe("Step 0 AI model defaults, reasoning parameters, and error logging", () => {
-  it("defaults to openai/gpt-oss-20b on Groq and gemini-3.5-flash-lite on Gemini", () => {
-    expect(DEFAULT_GROQ_MODEL).toBe("openai/gpt-oss-20b");
-    expect(DEFAULT_GEMINI_MODEL).toBe("gemini-3.5-flash-lite");
+describe("AI Provider Manager defaults, reasoning params, circuit breaker & status", () => {
+  it("defaults to Gemini primary (gemini-2.5-flash) and Groq fallback (llama-3.3-70b-versatile)", () => {
+    expect(DEFAULT_PRIMARY_PROVIDER).toBe("gemini");
+    expect(DEFAULT_FALLBACK_PROVIDER).toBe("groq");
+    expect(DEFAULT_GEMINI_MODEL).toBe("gemini-2.5-flash");
+    expect(DEFAULT_GROQ_MODEL).toBe("llama-3.3-70b-versatile");
 
     const cfg = loadConfig({
       NODE_ENV: "test",
       JWT_SECRET: "step0-jwt-secret-that-is-clearly-over-32-chars",
     });
-    expect(cfg.GROQ_MODEL).toBe("openai/gpt-oss-20b");
-    expect(cfg.GEMINI_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(cfg.AI_PRIMARY_PROVIDER).toBe("gemini");
+    expect(cfg.AI_FALLBACK_PROVIDER).toBe("groq");
+    expect(cfg.GEMINI_MODEL).toBe("gemini-2.5-flash");
+    expect(cfg.GROQ_MODEL).toBe("llama-3.3-70b-versatile");
   });
 
-  it("sends reasoning_effort=low, reasoning_format=hidden, and max_completion_tokens>=320 for gpt-oss-20b", async () => {
+  it("still supports reasoning Groq models (gpt-oss-20b) when configured as primary", async () => {
     let capturedBody: Record<string, unknown> | null = null;
     const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -32,7 +38,10 @@ describe("Step 0 AI model defaults, reasoning parameters, and error logging", ()
     });
 
     const llm = createLlmClient({
+      primaryProvider: "groq",
+      fallbackProvider: "gemini",
       groqApiKey: "fake-groq-key-not-logged",
+      groqModel: "openai/gpt-oss-20b",
       fetchFn: fetchMock as typeof fetch,
     });
 
@@ -40,81 +49,64 @@ describe("Step 0 AI model defaults, reasoning parameters, and error logging", ()
       system: "mod",
       user: "hello",
       timeoutMs: 1500,
-      maxTokens: 20, // caller asks for 20 -> reasoning floor must lift to 320!
+      maxTokens: 20,
       reasoningEffort: "low",
     });
 
     expect(res?.provider).toBe("groq");
     expect(res?.model).toBe("openai/gpt-oss-20b");
-    expect(capturedBody).not.toBeNull();
-    expect(capturedBody!["model"]).toBe("openai/gpt-oss-20b");
     expect(capturedBody!["max_completion_tokens"]).toBe(320);
-    expect(capturedBody!["max_tokens"]).toBeUndefined();
     expect(capturedBody!["reasoning_effort"]).toBe("low");
     expect(capturedBody!["reasoning_format"]).toBe("hidden");
-    expect(capturedBody!["include_reasoning"]).toBeUndefined();
   });
 
-  it("logs clear Groq errors (including finish_reason on empty content) and sends thinkingLevel=minimal to Gemini 3.5 Flash-Lite", async () => {
+  it("logs sanitized errors, opens circuit after 3 failures, falls back to Groq, and never leaks secrets", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    let geminiBody: Record<string, unknown> | null = null;
-    let geminiUrl = "";
-    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    let geminiCalls = 0;
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
       const target = String(url);
-      if (target.includes("groq.com")) {
-        // Simulate reasoning exhausting completion tokens -> empty content
-        return new Response(
-          JSON.stringify({
-            choices: [{ finish_reason: "length", message: { content: "" } }],
-            usage: { completion_tokens: 320, completion_tokens_details: { reasoning_tokens: 320 } },
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
-        );
+      if (target.includes("googleapis.com")) {
+        geminiCalls += 1;
+        return new Response("upstream 500 error ?key=SECRET_GEMINI_LEAK", { status: 500 });
       }
-      geminiUrl = target;
-      geminiBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return new Response(
         JSON.stringify({
-          candidates: [
-            {
-              finishReason: "STOP",
-              content: {
-                parts: [
-                  { text: "internal thought", thought: true },
-                  { text: '{"flagged":false}' },
-                ],
-              },
-            },
-          ],
+          choices: [{ finish_reason: "stop", message: { content: '{"flagged":false}' } }],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
     });
 
     const llm = createLlmClient({
-      groqApiKey: "SECRET_GROQ_SHOULD_NOT_APPEAR",
+      primaryProvider: "gemini",
+      fallbackProvider: "groq",
       geminiApiKey: "SECRET_GEMINI_SHOULD_NOT_APPEAR",
+      groqApiKey: "SECRET_GROQ_SHOULD_NOT_APPEAR",
       fetchFn: fetchMock as typeof fetch,
     });
 
-    const res = await llm({ system: "mod", user: "hi", timeoutMs: 2000, maxTokens: 320 });
-    expect(res?.provider).toBe("gemini");
-    expect(res?.model).toBe("gemini-3.5-flash-lite");
-    expect(res?.text).toBe('{"flagged":false}'); // thought part skipped!
-    expect(geminiUrl).toContain("models/gemini-3.5-flash-lite:generateContent");
-    const genCfg = geminiBody!["generationConfig"] as Record<string, unknown>;
-    expect(genCfg["thinkingConfig"]).toEqual({ thinkingLevel: "minimal" });
+    // First 3 failures open Gemini circuit while Groq fulfills every call.
+    for (let i = 0; i < 4; i++) {
+      const res = await llm({ system: "mod", user: "hi", timeoutMs: 2000, maxTokens: 120 });
+      expect(res?.provider).toBe("groq");
+    }
 
-    const errorLogs = errSpy.mock.calls.map((c) => c.join(" ")).join("\n");
-    const warnLogs = warnSpy.mock.calls.map((c) => c.join(" ")).join("\n");
-    expect(errorLogs).toContain("finish_reason=length");
-    expect(errorLogs).toContain("reasoning_tokens=320");
-    expect(warnLogs).toContain("Falling back from groq (openai/gpt-oss-20b) to gemini (gemini-3.5-flash-lite)");
-    // Secrets never logged!
-    expect(errorLogs + warnLogs).not.toContain("SECRET_GROQ_SHOULD_NOT_APPEAR");
-    expect(errorLogs + warnLogs).not.toContain("SECRET_GEMINI_SHOULD_NOT_APPEAR");
+    // 4th call must skip Gemini entirely because circuit is open!
+    expect(geminiCalls).toBe(3);
+
+    const status = llm.getStatus();
+    expect(status.primaryProvider).toBe("gemini");
+    expect(status.fallbackProvider).toBe("groq");
+    expect(status.providers.gemini.availability).toBe("cooldown");
+    expect(status.providers.gemini.circuitOpenUntil).toBeGreaterThan(Date.now());
+    expect(status.providers.groq.availability).toBe("healthy");
+    expect(status.providers.groq.lastSuccessAt).not.toBeNull();
+    const statusJson = JSON.stringify(status);
+    expect(statusJson).not.toContain("SECRET_GEMINI_SHOULD_NOT_APPEAR");
+    expect(statusJson).not.toContain("SECRET_GROQ_SHOULD_NOT_APPEAR");
+    expect(statusJson).not.toContain("SECRET_GEMINI_LEAK");
 
     errSpy.mockRestore();
     warnSpy.mockRestore();

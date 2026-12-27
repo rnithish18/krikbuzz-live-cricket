@@ -3,7 +3,17 @@ import compression from "compression";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import type { BallRecord, MatchSummary } from "@krikbuzz/shared";
+import {
+  computeAchievements,
+  computeMatchMoments,
+  computeMomentum,
+  computeWinProbability,
+  reduce,
+  simulateWhatIf,
+  xpToLevel,
+  type BallRecord,
+  type MatchSummary,
+} from "@krikbuzz/shared";
 import { InMemoryEventBus } from "../realtime/event-bus.js";
 import { createMatchRouter } from "../routes/match.routes.js";
 import { createPredictionRouter } from "../routes/prediction.routes.js";
@@ -298,5 +308,67 @@ describe("Phase 5.5 live audit — REST gzip compression & cycleStartSeq", () =>
     expect(since0.body.balls).toHaveLength(18);
     expect(since0.body.balls[0].seq).toBe(1);
     expect(since0.body.balls[17].seq).toBe(18);
+  });
+});
+
+describe("Transformation analytics — momentum, win prob, moments, what-if, XP", () => {
+  const sampleBalls: BallRecord[] = Array.from({ length: 12 }, (_, i) => ({
+    matchId: "demo",
+    seq: i + 1,
+    cycle: 1,
+    innings: 1,
+    over: Math.floor(i / 6) + 1,
+    ballNumber: (i % 6) + 1,
+    batter: "A. Rao",
+    nonStriker: "K. Verma",
+    bowler: "G. Bhatia",
+    batterRuns: i === 2 ? 6 : i === 5 ? 4 : 2,
+    extraType: "NONE",
+    extraRuns: 0,
+    isWicket: i === 8,
+    dismissalType: i === 8 ? "CAUGHT" : null,
+    strikerOut: true,
+    timestamp: "2026-12-27T04:00:00.000Z",
+  }));
+  const card = reduce(sampleBalls, 1);
+
+  it("computes bounded momentum, estimate-marked win probability, moments, what-if, and XP levels", () => {
+    const mom = computeMomentum(card, 20);
+    expect(mom.index).toBeGreaterThanOrEqual(-100);
+    expect(mom.index).toBeLessThanOrEqual(100);
+    expect(mom.reasons.length).toBeGreaterThan(0);
+
+    const wp = computeWinProbability(card, 20, "Apex Strikers", "Metro Titans");
+    expect(wp.isEstimate).toBe(true);
+    expect(wp.battingPct + wp.bowlingPct).toBe(100);
+
+    const moments = computeMatchMoments(sampleBalls);
+    expect(moments.some((m) => m.kind === "SIX")).toBe(true);
+    expect(moments.some((m) => m.kind === "FOUR")).toBe(true);
+    expect(moments.some((m) => m.kind === "WICKET")).toBe(true);
+
+    const wi = simulateWhatIf(card, 20, "Apex Strikers", "Metro Titans", {
+      nextOvers: 2,
+      addedRuns: 24,
+      addedWickets: 1,
+    });
+    expect(wi.isHypothetical).toBe(true);
+    expect(wi.projectedRuns).toBe(card.totalRuns + 24);
+    expect(wi.projectedWickets).toBe(card.wickets + 1);
+
+    const lvl = xpToLevel(310);
+    expect(lvl.level).toBe(3);
+    const ach = computeAchievements({
+      predictions: 5,
+      exact: 1,
+      streak: 3,
+      chat: 0,
+      polls: 0,
+      xp: 310,
+      points: 50,
+    });
+    expect(ach.find((a) => a.id === "six-sense")?.unlocked).toBe(true);
+    expect(ach.find((a) => a.id === "prediction-master")?.unlocked).toBe(true);
+    expect(ach.find((a) => a.id === "fan-legend")?.unlocked).toBe(false);
   });
 });

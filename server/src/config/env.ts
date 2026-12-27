@@ -17,12 +17,17 @@ const envSchema = z.object({
     .default("true")
     .transform((v) => v === "true"),
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(500).max(3000).default(2000),
+  AI_PRIMARY_PROVIDER: z.enum(["gemini", "groq"]).default("gemini"),
+  AI_FALLBACK_PROVIDER: z.enum(["gemini", "groq", "none"]).default("groq"),
   GROQ_API_KEY: z.string().optional(),
-  GROQ_MODEL: z.string().default("openai/gpt-oss-20b"),
+  GROQ_MODEL: z.string().default("llama-3.3-70b-versatile"),
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
+  GEMINI_MODEL: z.string().default("gemini-2.5-flash"),
   LLM_TIMEOUT_MS: z.coerce.number().int().min(500).max(15000).default(4000),
   MODERATION_TIMEOUT_MS: z.coerce.number().int().min(500).max(5000).default(1500),
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().optional(),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;

@@ -4,11 +4,14 @@
   --color-bg: #090b0e;
   --color-surface: #11151a;
   --color-card: #171c22;
+  --color-elevated: #202730;
+  --color-border: #2a323b;
   --color-lime: #c5f45b;
   --color-orange: #ff7438;
   --color-ink: #f5f7fa;
-  --color-muted: #929ba7;
-  --color-border: #272e37;
+  --color-secondary: #929ba7;
+  --color-muted: #65707d;
+  --font-heading: "Space Grotesk", "Inter", sans-serif;
   --font-display: "Barlow Condensed", "Arial Narrow", "Impact", sans-serif;
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
 }
@@ -29,6 +32,15 @@ body {
   overflow-x: hidden;
 }
 
+html[data-font="large"] {
+  font-size: 17px;
+}
+
+.font-heading {
+  font-family: var(--font-heading);
+  letter-spacing: -0.02em;
+}
+
 .font-display {
   font-family: var(--font-display);
   letter-spacing: 0.01em;
@@ -43,6 +55,15 @@ body {
   outline-offset: 2px;
 }
 
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -54,7 +75,6 @@ body {
   }
 }
 
-/* Custom crisp scrollbar for broadcast panels */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -63,8 +83,8 @@ body {
   background: #090b0e;
 }
 ::-webkit-scrollbar-thumb {
-  background: #272e37;
+  background: #2a323b;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3b4654;
+  background: #3d4856;
 }

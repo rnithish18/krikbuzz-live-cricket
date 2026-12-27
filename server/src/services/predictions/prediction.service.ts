@@ -332,7 +332,7 @@ export class PredictionService {
 
         const pending = await tx.prediction.findMany({
           where: { matchId, cycle, innings, over, status: "PENDING" },
-          select: { id: true, bucket: true },
+          select: { id: true, userId: true, bucket: true },
         });
         if (pending.length === 0) {
           return { scoredCount: 0, voidedCount: 0, actualRuns, actualBucket };
@@ -354,7 +354,42 @@ export class PredictionService {
               scoredAt,
             },
           });
-          scoredCount += upd.count;
+          if (upd.count > 0) {
+            scoredCount += upd.count;
+            const xpAmount = pts === 10 ? 25 : pts === 3 ? 10 : 5;
+            const xpIns = await tx.xpLedger.createMany({
+              data: [
+                {
+                  userId: p.userId,
+                  eventKey: `pred:${p.id}`,
+                  amount: xpAmount,
+                  reason:
+                    pts === 10
+                      ? "Exact over prediction"
+                      : pts === 3
+                        ? "Adjacent over prediction"
+                        : "Over prediction participation",
+                },
+              ],
+              skipDuplicates: true,
+            });
+            if (xpIns.count > 0) {
+              const u = await tx.user.findUnique({
+                where: { id: p.userId },
+                select: { currentStreak: true, bestStreak: true },
+              });
+              const nextStreak = pts > 0 ? (u?.currentStreak ?? 0) + 1 : 0;
+              const nextBest = Math.max(u?.bestStreak ?? 0, nextStreak);
+              await tx.user.update({
+                where: { id: p.userId },
+                data: {
+                  xp: { increment: xpAmount },
+                  currentStreak: nextStreak,
+                  bestStreak: nextBest,
+                },
+              });
+            }
+          }
         }
 
         return { scoredCount, voidedCount: 0, actualRuns, actualBucket };

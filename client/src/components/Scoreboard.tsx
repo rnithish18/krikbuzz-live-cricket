@@ -3,6 +3,7 @@ import { Radio, Users, WifiOff, RefreshCw, CircleDot } from "lucide-react";
 import type { BallRecord, MatchScorecard, MatchSummary } from "@krikbuzz/shared";
 import type { BurstEvent, WsStatus } from "../hooks/useLiveMatch";
 import { getBallBadge } from "./ballFormat";
+import { TeamLogo } from "./DesignPrimitives";
 
 interface ScoreboardProps {
   match: MatchSummary;
@@ -132,11 +133,13 @@ export function Scoreboard({
           {/* Left: Scoreline */}
           <div className="flex items-end justify-between gap-3 lg:col-span-5">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="mb-1 flex items-center gap-2">
+                <TeamLogo short={battingShort} accent="lime" size="sm" />
                 <span className="font-display text-lg font-bold tracking-wide text-[#C5F45B] uppercase sm:text-xl">
                   {battingShort}
                 </span>
-                <span className="text-xs text-[#929BA7]">vs</span>
+                <span className="text-xs text-[#65707D]">vs</span>
+                <TeamLogo short={bowlingShort} accent="orange" size="sm" />
                 <span className="font-display text-lg font-semibold tracking-wide text-[#929BA7] uppercase sm:text-xl">
                   {bowlingShort}
                 </span>
@@ -161,7 +164,10 @@ export function Scoreboard({
                     : scorecard.legalBalls >= match.oversPerInnings * 6 ||
                         scorecard.wickets >= 10
                       ? `Target ${scorecard.target} · Short by ${scorecard.target - scorecard.totalRuns}`
-                      : `Target ${scorecard.target} · Need ${scorecard.target - scorecard.totalRuns} runs`}
+                      : `Target ${scorecard.target} · Need ${scorecard.target - scorecard.totalRuns} off ${Math.max(0, match.oversPerInnings * 6 - scorecard.legalBalls)}b (RRR ${(
+                          ((scorecard.target - scorecard.totalRuns) * 6) /
+                          Math.max(1, match.oversPerInnings * 6 - scorecard.legalBalls)
+                        ).toFixed(2)})`}
                 </p>
               )}
             </div>

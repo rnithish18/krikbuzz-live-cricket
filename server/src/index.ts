@@ -30,6 +30,8 @@ async function main() {
   const wsHub = new WsHub(matches, eventBus);
 
   const llm = createLlmClient({
+    primaryProvider: config.AI_PRIMARY_PROVIDER,
+    fallbackProvider: config.AI_FALLBACK_PROVIDER,
     groqApiKey: config.GROQ_API_KEY,
     groqModel: config.GROQ_MODEL,
     geminiApiKey: config.GEMINI_API_KEY,
@@ -40,6 +42,7 @@ async function main() {
   const chatRepo = new PrismaChatRepository(prisma);
   const chatRateLimiter = await HybridChatRateLimiter.create(config.REDIS_URL, 5, 10_000);
   const askLlmLimiter = await HybridChatRateLimiter.create(config.REDIS_URL, 10, 60_000);
+  const reactionLimiter = await HybridChatRateLimiter.create(config.REDIS_URL, 12, 10_000);
   const chatModerator = new ChatModerator(llm, config.MODERATION_TIMEOUT_MS);
 
   const commentaryService = new CommentaryService(
@@ -94,6 +97,10 @@ async function main() {
     askService,
     summaryService,
     eventBus,
+    wsHub,
+    prisma,
+    llm,
+    reactionLimiter,
   });
   const server = http.createServer(app);
   wsHub.attach(server);
@@ -119,7 +126,11 @@ async function main() {
     console.log("[server] Shutting down...");
     simulator.stop();
     await wsHub.close(server);
-    await Promise.all([chatRateLimiter.close(), askLlmLimiter.close()]);
+    await Promise.all([
+      chatRateLimiter.close(),
+      askLlmLimiter.close(),
+      reactionLimiter.close(),
+    ]);
     await eventBus.close();
     server.close(async () => {
       await disconnectPrisma();

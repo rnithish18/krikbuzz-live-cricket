@@ -19,6 +19,10 @@ export interface UseLiveMatchOptions {
   connectEnabled?: boolean;
   onChat?: (msg: ChatMessageItem) => void;
   onPredictionScored?: () => void;
+  onReaction?: (code: string, counts: Record<string, number>) => void;
+  onPollUpdate?: (pollId: string, voteCounts: number[], totalVotes: number) => void;
+  onChatPin?: (messageId: string, isPinned: boolean) => void;
+  onLiveEvent?: (ev: BallWsEvent) => void;
 }
 
 export interface UseLiveMatchState {
@@ -48,6 +52,10 @@ export function useLiveMatch({
   connectEnabled = true,
   onChat,
   onPredictionScored,
+  onReaction,
+  onPollUpdate,
+  onChatPin,
+  onLiveEvent,
 }: UseLiveMatchOptions): UseLiveMatchState {
   const [balls, setBalls] = useState<BallRecord[]>(initialBalls);
   const [fanCount, setFanCount] = useState<number>(1);
@@ -75,6 +83,10 @@ export function useLiveMatch({
   const burstIdRef = useRef<number>(0);
   const onChatRef = useRef(onChat);
   const onScoredRef = useRef(onPredictionScored);
+  const onReactionRef = useRef(onReaction);
+  const onPollUpdateRef = useRef(onPollUpdate);
+  const onChatPinRef = useRef(onChatPin);
+  const onLiveEventRef = useRef(onLiveEvent);
   const initialSinceRef = useRef(initialSince);
   const wsRef = useRef<WebSocket | null>(null);
   const retryTimerRef = useRef<number | null>(null);
@@ -83,6 +95,10 @@ export function useLiveMatch({
 
   onChatRef.current = onChat;
   onScoredRef.current = onPredictionScored;
+  onReactionRef.current = onReaction;
+  onPollUpdateRef.current = onPollUpdate;
+  onChatPinRef.current = onChatPin;
+  onLiveEventRef.current = onLiveEvent;
   initialSinceRef.current = initialSince;
 
   // Hydrate initial DB balls once (never overwriting newer live WS balls).
@@ -276,6 +292,7 @@ export function useLiveMatch({
             }, 350);
           } else {
             triggerFeedback(ev);
+            onLiveEventRef.current?.(ev);
           }
           return;
         }
@@ -307,8 +324,25 @@ export function useLiveMatch({
             userId: ev.userId,
             userName: ev.userName,
             text: ev.text,
+            replyToId: ev.replyToId,
+            isPinned: ev.isPinned,
             createdAt: ev.createdAt,
           });
+          return;
+        }
+
+        if (ev.type === "reaction") {
+          onReactionRef.current?.(ev.code, ev.counts);
+          return;
+        }
+
+        if (ev.type === "poll_update") {
+          onPollUpdateRef.current?.(ev.pollId, ev.voteCounts, ev.totalVotes);
+          return;
+        }
+
+        if (ev.type === "chat_pin") {
+          onChatPinRef.current?.(ev.messageId, ev.isPinned);
           return;
         }
 

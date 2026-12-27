@@ -84,6 +84,15 @@ describeLive("Phase 3 real PostgreSQL + Redis two-instance integration", () => {
       }),
       {
         getStats: () => ({ calls: 0, rateLimited429: 0, fallbacks: 0, errors: 0, cooldownUntil: { groq: 0, gemini: 0 } }),
+        getStatus: () => ({
+          primaryProvider: "gemini" as const,
+          fallbackProvider: "groq" as const,
+          providers: {
+            gemini: { provider: "gemini" as const, configured: false, model: "gemini-2.5-flash", availability: "unconfigured" as const, calls: 0, successes: 0, errors: 0, rateLimited429: 0, consecutiveFailures: 0, cooldownUntil: 0, circuitOpenUntil: 0, lastSuccessAt: null, recentErrors: [] },
+            groq: { provider: "groq" as const, configured: true, model: "llama-3.3-70b-versatile", availability: "healthy" as const, calls: 0, successes: 0, errors: 0, rateLimited429: 0, consecutiveFailures: 0, cooldownUntil: 0, circuitOpenUntil: 0, lastSuccessAt: null, recentErrors: [] },
+          },
+          totals: { calls: 0, fallbacks: 0, errors: 0, rateLimited429: 0 },
+        }),
       }
     );
     const moderator = new ChatModerator(testLlm, 1500);

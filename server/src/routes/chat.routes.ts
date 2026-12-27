@@ -91,11 +91,17 @@ export function createChatRouter(
         return;
       }
 
+      const rawReplyToId =
+        typeof (req.body as { replyToId?: unknown })?.replyToId === "string"
+          ? (req.body as { replyToId: string }).replyToId.trim() || null
+          : null;
+
       // 3. Persist accepted message, then broadcast to all instances via EventBus.
       const message = await chatRepo.saveMessage(
         matchId,
         req.user.id,
-        parsed.text
+        parsed.text,
+        rawReplyToId
       );
       try {
         await eventBus.publish(matchId, toChatWsEvent(message));

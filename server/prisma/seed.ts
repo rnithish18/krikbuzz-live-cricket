@@ -58,9 +58,33 @@ async function seedDemoMatch() {
   console.log(`[seed] Demo match ready: ${DEMO_MATCH_ID} (simulated)`);
 }
 
+async function seedDemoPolls() {
+  const existing = await prisma.fanPoll.count({ where: { matchId: DEMO_MATCH_ID } });
+  if (existing > 0) return;
+
+  await prisma.fanPoll.createMany({
+    data: [
+      {
+        matchId: DEMO_MATCH_ID,
+        question: "Who will control the next 3 overs?",
+        options: ["Apex Strikers", "Metro Titans", "Even battle"],
+        isActive: true,
+      },
+      {
+        matchId: DEMO_MATCH_ID,
+        question: "Next big moment in this match?",
+        options: ["Six off pace", "Wicket breakthrough", "Tight maiden over"],
+        isActive: true,
+      },
+    ],
+  });
+  console.log("[seed] Default fan polls ready.");
+}
+
 async function main() {
   await seedAdmin();
   await seedDemoMatch();
+  await seedDemoPolls();
 }
 
 main()

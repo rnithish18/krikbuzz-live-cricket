@@ -83,6 +83,8 @@ describe("LLM 429 exponential backoff", () => {
     });
 
     const llm = createLlmClient({
+      primaryProvider: "groq",
+      fallbackProvider: "gemini",
       groqApiKey: "fake-groq",
       geminiApiKey: "fake-gemini",
       fetchFn: fetchMock as typeof fetch,

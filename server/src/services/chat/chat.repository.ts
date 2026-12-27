@@ -7,6 +7,8 @@ export interface StoredChatMessage {
   userId: string;
   userName: string;
   text: string;
+  replyToId?: string | null;
+  isPinned?: boolean;
   createdAt: string;
 }
 
@@ -23,13 +25,15 @@ export class PrismaChatRepository {
   async saveMessage(
     matchId: string,
     userId: string,
-    text: string
+    text: string,
+    replyToId?: string | null
   ): Promise<StoredChatMessage> {
     const row = await this.prisma.chatMessage.create({
       data: {
         matchId,
         userId,
         text,
+        replyToId: replyToId ?? null,
         moderationStatus: "APPROVED",
       },
       include: { user: { select: { name: true } } },
@@ -40,6 +44,8 @@ export class PrismaChatRepository {
       userId: row.userId,
       userName: row.user.name,
       text: row.text,
+      replyToId: row.replyToId,
+      isPinned: row.isPinned,
       createdAt: row.createdAt.toISOString(),
     };
   }
@@ -58,6 +64,8 @@ export class PrismaChatRepository {
       userId: row.userId,
       userName: row.user.name,
       text: row.text,
+      replyToId: row.replyToId,
+      isPinned: row.isPinned,
       createdAt: row.createdAt.toISOString(),
     }));
   }

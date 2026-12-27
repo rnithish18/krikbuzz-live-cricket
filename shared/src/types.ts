@@ -79,6 +79,8 @@ export interface ChatWsEvent {
   userId: string;
   userName: string;
   text: string;
+  replyToId?: string | null;
+  isPinned?: boolean;
   createdAt: string;
 }
 
@@ -98,9 +100,34 @@ export interface FanCountWsEvent {
   count: number;
 }
 
+export interface ReactionWsEvent {
+  type: "reaction";
+  matchId: string;
+  code: string;
+  counts: Record<string, number>;
+}
+
+export interface PollUpdateWsEvent {
+  type: "poll_update";
+  matchId: string;
+  pollId: string;
+  voteCounts: number[];
+  totalVotes: number;
+}
+
+export interface ChatPinWsEvent {
+  type: "chat_pin";
+  matchId: string;
+  messageId: string;
+  isPinned: boolean;
+}
+
 export type WsEvent =
   | BallWsEvent
   | CommentaryWsEvent
   | ChatWsEvent
   | PredictionLockWsEvent
-  | FanCountWsEvent;
+  | FanCountWsEvent
+  | ReactionWsEvent
+  | PollUpdateWsEvent
+  | ChatPinWsEvent;

@@ -5,17 +5,22 @@ import compression from "compression";
 import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
+import type { PrismaClient } from "@prisma/client";
 import type { AppConfig } from "./config/env.js";
 import { createAuthMiddleware } from "./middleware/auth.middleware.js";
 import { errorHandler } from "./middleware/error.middleware.js";
 import type { EventBus } from "./realtime/event-bus.js";
+import type { WsHub } from "./realtime/ws-hub.js";
+import { createAdminRouter } from "./routes/admin.routes.js";
 import { createAskRouter } from "./routes/ask.routes.js";
 import { createAuthRouter } from "./routes/auth.routes.js";
 import { createChatRouter } from "./routes/chat.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 import { createMatchRouter } from "./routes/match.routes.js";
+import { createPlatformRouter } from "./routes/platform.routes.js";
 import { createPredictionRouter } from "./routes/prediction.routes.js";
 import type { AskService } from "./services/ai/ask.service.js";
+import type { LlmClient } from "./services/ai/llm.js";
 import type { SummaryService } from "./services/ai/summary.service.js";
 import { AuthService } from "./services/auth/auth.service.js";
 import type { UserRepository } from "./services/auth/user.repository.js";
@@ -41,6 +46,10 @@ export interface AppDependencies {
   askService?: AskService;
   summaryService?: SummaryService;
   eventBus?: EventBus;
+  wsHub?: WsHub;
+  prisma?: PrismaClient;
+  llm?: LlmClient;
+  reactionLimiter?: ChatRateLimiter;
   bcryptRounds?: number;
   clientDistDir?: string;
 }
@@ -129,6 +138,44 @@ export function createApp(deps: AppDependencies): Express {
     app.use(
       "/api/matches",
       createAskRouter(deps.matches, deps.askService, deps.summaryService)
+    );
+  }
+  if (
+    deps.prisma &&
+    deps.matches &&
+    deps.eventBus &&
+    deps.wsHub &&
+    deps.llm &&
+    deps.reactionLimiter
+  ) {
+    app.use(
+      "/api",
+      createPlatformRouter({
+        prisma: deps.prisma,
+        matches: deps.matches,
+        eventBus: deps.eventBus,
+        wsHub: deps.wsHub,
+        llm: deps.llm,
+        llmTimeoutMs: deps.config.LLM_TIMEOUT_MS,
+        reactionLimiter: deps.reactionLimiter,
+        authService,
+        requireAuth,
+        requireAdmin: requireRole("admin"),
+      })
+    );
+    app.use(
+      "/api/admin",
+      createAdminRouter({
+        prisma: deps.prisma,
+        matches: deps.matches,
+        wsHub: deps.wsHub,
+        llm: deps.llm,
+        vapidConfigured: Boolean(
+          deps.config.VAPID_PUBLIC_KEY?.trim() && deps.config.VAPID_PRIVATE_KEY?.trim()
+        ),
+        requireAuth,
+        requireAdmin: requireRole("admin"),
+      })
     );
   }
 

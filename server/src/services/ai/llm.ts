@@ -1,8 +1,21 @@
 export type LlmProvider = "groq" | "gemini";
+export type LlmFallbackSetting = LlmProvider | "none";
 export type ReasoningEffort = "low" | "medium" | "high";
+export type ProviderAvailability =
+  | "healthy"
+  | "degraded"
+  | "cooldown"
+  | "unconfigured";
 
-export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b";
-export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+export const DEFAULT_PRIMARY_PROVIDER: LlmProvider = "gemini";
+export const DEFAULT_FALLBACK_PROVIDER: LlmFallbackSetting = "groq";
+
+const CIRCUIT_FAILURE_THRESHOLD = 3;
+const CIRCUIT_BASE_MS = 30_000;
+const CIRCUIT_MAX_MS = 120_000;
+const MAX_RECENT_ERRORS = 10;
 
 export interface LlmRequest {
   system: string;
@@ -11,6 +24,7 @@ export interface LlmRequest {
   maxTokens?: number;
   temperature?: number;
   reasoningEffort?: ReasoningEffort;
+  preferredProvider?: LlmProvider;
 }
 
 export interface LlmResponse {
@@ -18,6 +32,28 @@ export interface LlmResponse {
   provider: LlmProvider;
   model: string;
   latencyMs: number;
+}
+
+export interface ProviderErrorEntry {
+  at: string;
+  status?: number;
+  message: string;
+}
+
+export interface ProviderHealthSnapshot {
+  provider: LlmProvider;
+  configured: boolean;
+  model: string;
+  availability: ProviderAvailability;
+  calls: number;
+  successes: number;
+  errors: number;
+  rateLimited429: number;
+  consecutiveFailures: number;
+  cooldownUntil: number;
+  circuitOpenUntil: number;
+  lastSuccessAt: string | null;
+  recentErrors: ProviderErrorEntry[];
 }
 
 export interface LlmStats {
@@ -28,7 +64,21 @@ export interface LlmStats {
   cooldownUntil: Record<LlmProvider, number>;
 }
 
+export interface LlmStatusSnapshot {
+  primaryProvider: LlmProvider;
+  fallbackProvider: LlmFallbackSetting;
+  providers: Record<LlmProvider, ProviderHealthSnapshot>;
+  totals: {
+    calls: number;
+    fallbacks: number;
+    errors: number;
+    rateLimited429: number;
+  };
+}
+
 export interface LlmConfig {
+  primaryProvider?: LlmProvider;
+  fallbackProvider?: LlmFallbackSetting;
   groqApiKey?: string;
   groqModel?: string;
   geminiApiKey?: string;
@@ -51,6 +101,15 @@ class HttpStatusError extends Error {
   }
 }
 
+function sanitizeErrorMessage(msg: string): string {
+  return msg
+    .replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi, "$1[REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 220);
+}
+
 function parseRetryAfterMs(header: string | null): number | null {
   if (!header) return null;
   const seconds = Number(header.trim());
@@ -67,7 +126,7 @@ function parseRetryAfterMs(header: string | null): number | null {
 async function readErrorSnippet(res: Response): Promise<string> {
   try {
     const raw = await res.text();
-    return raw.replace(/\s+/g, " ").trim().slice(0, 240);
+    return sanitizeErrorMessage(raw);
   } catch {
     return "";
   }
@@ -79,6 +138,10 @@ function isReasoningGroqModel(model: string): boolean {
 
 function isGemini3Model(model: string): boolean {
   return /^gemini-3/i.test(model);
+}
+
+function isGemini25Model(model: string): boolean {
+  return /^gemini-2\.5/i.test(model);
 }
 
 async function callGroq(
@@ -102,8 +165,6 @@ async function callGroq(
   };
 
   if (reasoningModel) {
-    // Reasoning models count internal reasoning tokens against max_completion_tokens.
-    // Enforce >= 320 token floor so replies are not cut off empty by chain-of-thought.
     body.max_completion_tokens = Math.max(req.maxTokens ?? 320, 320);
     body.reasoning_effort = req.reasoningEffort ?? "low";
     body.reasoning_format = "hidden";
@@ -172,8 +233,10 @@ async function callGemini(
     temperature: req.temperature ?? 0,
   };
   if (isGemini3Model(model)) {
-    // Keep Gemini 3.x Flash-Lite thinking minimal for low-latency moderation/classification.
     generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
+  } else if (isGemini25Model(model) && /flash/i.test(model)) {
+    // Low-latency default for Gemini 2.5 Flash so moderation and short commentary stay snappy.
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
   }
 
   try {
@@ -224,136 +287,233 @@ async function callGemini(
 export interface LlmClient {
   (req: LlmRequest): Promise<LlmResponse | null>;
   getStats(): LlmStats;
+  getStatus(): LlmStatusSnapshot;
+}
+
+interface InternalProviderState {
+  configured: boolean;
+  key: string;
+  model: string;
+  calls: number;
+  successes: number;
+  errors: number;
+  rateLimited429: number;
+  consecutiveFailures: number;
+  cooldownUntil: number;
+  backoffMs: number;
+  circuitOpenUntil: number;
+  circuitBackoffMs: number;
+  lastSuccessAt: string | null;
+  recentErrors: ProviderErrorEntry[];
 }
 
 /**
- * Single LLM wrapper used across moderation, commentary, Ask, and innings summaries.
- * Groq (openai/gpt-oss-20b) is primary; Gemini (gemini-3.5-flash-lite) is fallback within the same timeout budget.
- * Exponential backoff on HTTP 429 per provider (5s -> 60s, honoring Retry-After).
+ * Unified AI Provider Manager with configurable primary/fallback providers,
+ * per-provider HTTP 429 exponential backoff, circuit breaker, and sanitized health telemetry.
+ * Default: Gemini primary (gemini-2.5-flash) -> Groq fallback (llama-3.3-70b-versatile).
  */
 export function createLlmClient(config: LlmConfig): LlmClient {
-  const groqKey = config.groqApiKey?.trim();
-  const groqModel = config.groqModel?.trim() || DEFAULT_GROQ_MODEL;
-  const geminiKey = config.geminiApiKey?.trim();
-  const geminiModel = config.geminiModel?.trim() || DEFAULT_GEMINI_MODEL;
   const fetchFn = config.fetchFn ?? fetch;
+  const primaryProvider: LlmProvider =
+    config.primaryProvider ?? DEFAULT_PRIMARY_PROVIDER;
+  const fallbackProvider: LlmFallbackSetting =
+    config.fallbackProvider ?? DEFAULT_FALLBACK_PROVIDER;
 
-  if (!groqKey && !geminiKey) {
+  const states: Record<LlmProvider, InternalProviderState> = {
+    gemini: {
+      configured: Boolean(config.geminiApiKey?.trim()),
+      key: config.geminiApiKey?.trim() ?? "",
+      model: config.geminiModel?.trim() || DEFAULT_GEMINI_MODEL,
+      calls: 0,
+      successes: 0,
+      errors: 0,
+      rateLimited429: 0,
+      consecutiveFailures: 0,
+      cooldownUntil: 0,
+      backoffMs: 5000,
+      circuitOpenUntil: 0,
+      circuitBackoffMs: CIRCUIT_BASE_MS,
+      lastSuccessAt: null,
+      recentErrors: [],
+    },
+    groq: {
+      configured: Boolean(config.groqApiKey?.trim()),
+      key: config.groqApiKey?.trim() ?? "",
+      model: config.groqModel?.trim() || DEFAULT_GROQ_MODEL,
+      calls: 0,
+      successes: 0,
+      errors: 0,
+      rateLimited429: 0,
+      consecutiveFailures: 0,
+      cooldownUntil: 0,
+      backoffMs: 5000,
+      circuitOpenUntil: 0,
+      circuitBackoffMs: CIRCUIT_BASE_MS,
+      lastSuccessAt: null,
+      recentErrors: [],
+    },
+  };
+
+  if (!states.gemini.configured && !states.groq.configured) {
     console.warn(
-      "[llm] No GROQ_API_KEY or GEMINI_API_KEY configured; LLM calls will return null and fall back deterministically."
+      "[llm] No GEMINI_API_KEY or GROQ_API_KEY configured; LLM calls will return null and fall back deterministically."
     );
   }
 
-  const cooldownUntil: Record<LlmProvider, number> = { groq: 0, gemini: 0 };
-  const backoffMs: Record<LlmProvider, number> = { groq: 5000, gemini: 5000 };
-  const stats = {
-    calls: 0,
-    rateLimited429: 0,
-    fallbacks: 0,
-    errors: 0,
+  let totalFallbacks = 0;
+
+  const pushError = (st: InternalProviderState, message: string, status?: number) => {
+    st.recentErrors.push({
+      at: new Date().toISOString(),
+      ...(status !== undefined ? { status } : {}),
+      message: sanitizeErrorMessage(message),
+    });
+    if (st.recentErrors.length > MAX_RECENT_ERRORS) {
+      st.recentErrors.shift();
+    }
   };
 
   const record429 = (
     provider: LlmProvider,
-    model: string,
     retryAfterMs: number | null,
     detail: string
   ) => {
-    stats.rateLimited429 += 1;
-    const delay = retryAfterMs ?? backoffMs[provider];
-    cooldownUntil[provider] = Date.now() + delay;
-    backoffMs[provider] = Math.min(60_000, backoffMs[provider] * 2);
+    const st = states[provider];
+    st.rateLimited429 += 1;
+    const delay = retryAfterMs ?? st.backoffMs;
+    st.cooldownUntil = Date.now() + delay;
+    st.backoffMs = Math.min(60_000, st.backoffMs * 2);
+    pushError(st, `HTTP 429 cooldown ${delay}ms: ${detail}`, 429);
     console.error(
-      `[llm] ${provider} HTTP 429 (model=${model}); backing off for ${delay}ms.${detail ? ` Detail: ${detail}` : ""}`
+      `[llm] ${provider} HTTP 429 (model=${st.model}); backing off for ${delay}ms.${detail ? ` Detail: ${detail}` : ""}`
     );
   };
 
+  const recordFailure = (provider: LlmProvider, err: unknown) => {
+    const st = states[provider];
+    st.errors += 1;
+    st.consecutiveFailures += 1;
+    const status = err instanceof HttpStatusError ? err.status : undefined;
+    const msg = err instanceof Error ? err.message : String(err);
+    pushError(st, msg, status);
+
+    if (st.consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
+      const openMs = st.circuitBackoffMs;
+      st.circuitOpenUntil = Date.now() + openMs;
+      st.circuitBackoffMs = Math.min(CIRCUIT_MAX_MS, st.circuitBackoffMs * 2);
+      console.error(
+        `[llm] Circuit OPEN for ${provider} (model=${st.model}) for ${openMs}ms after ${st.consecutiveFailures} consecutive failures.`
+      );
+    }
+    console.error(`[llm] ${provider} error (model=${st.model}): ${sanitizeErrorMessage(msg)}`);
+    return sanitizeErrorMessage(msg);
+  };
+
   const recordSuccess = (provider: LlmProvider) => {
-    cooldownUntil[provider] = 0;
-    backoffMs[provider] = 5000;
+    const st = states[provider];
+    st.successes += 1;
+    st.consecutiveFailures = 0;
+    st.cooldownUntil = 0;
+    st.backoffMs = 5000;
+    st.circuitOpenUntil = 0;
+    st.circuitBackoffMs = CIRCUIT_BASE_MS;
+    st.lastSuccessAt = new Date().toISOString();
+  };
+
+  const getOrder = (preferred?: LlmProvider): LlmProvider[] => {
+    const order: LlmProvider[] = [];
+    const first = preferred ?? primaryProvider;
+    order.push(first);
+    if (fallbackProvider !== "none" && fallbackProvider !== first) {
+      order.push(fallbackProvider);
+    } else if (preferred && primaryProvider !== preferred && !order.includes(primaryProvider)) {
+      order.push(primaryProvider);
+    }
+    return order;
+  };
+
+  const invokeProvider = (
+    provider: LlmProvider,
+    req: LlmRequest,
+    remainingMs: number
+  ) => {
+    const st = states[provider];
+    return provider === "groq"
+      ? callGroq(st.key, st.model, req, remainingMs, fetchFn)
+      : callGemini(st.key, st.model, req, remainingMs, fetchFn);
   };
 
   const fn = async (req: LlmRequest): Promise<LlmResponse | null> => {
     const start = performance.now();
     const deadline = Date.now() + Math.max(100, req.timeoutMs);
 
-    if (!groqKey && !geminiKey) {
+    if (!states.gemini.configured && !states.groq.configured) {
       return null;
     }
 
-    let triedGroq = false;
-    let groqFailReason = "";
-    if (groqKey) {
-      const cooldownLeft = cooldownUntil.groq - Date.now();
-      if (cooldownLeft > 0) {
-        groqFailReason = `429 cooldown (${cooldownLeft}ms left)`;
-        console.warn(`[llm] Skipping groq (model=${groqModel}): ${groqFailReason}.`);
-      } else {
-        const remaining = deadline - Date.now();
-        if (remaining > 50) {
-          triedGroq = true;
-          stats.calls += 1;
-          try {
-            const text = await callGroq(groqKey, groqModel, req, remaining, fetchFn);
-            recordSuccess("groq");
-            return {
-              text,
-              provider: "groq",
-              model: groqModel,
-              latencyMs: Math.round(performance.now() - start),
-            };
-          } catch (err) {
-            if (err instanceof HttpStatusError && err.status === 429) {
-              groqFailReason = `HTTP 429`;
-              record429("groq", groqModel, err.retryAfterMs, err.detail);
-            } else {
-              stats.errors += 1;
-              groqFailReason = err instanceof Error ? err.message : String(err);
-              console.error(`[llm] groq error (model=${groqModel}): ${groqFailReason}`);
-            }
-          }
-        }
-      }
-    }
+    const order = getOrder(req.preferredProvider);
+    let prevFailReason = "";
+    let prevProvider: LlmProvider | null = null;
 
-    if (geminiKey) {
-      const cooldownLeft = cooldownUntil.gemini - Date.now();
-      if (cooldownLeft > 0) {
-        console.warn(
-          `[llm] Skipping gemini (model=${geminiModel}): 429 cooldown (${cooldownLeft}ms left).`
+    for (const provider of order) {
+      const st = states[provider];
+      if (!st.configured) {
+        if (!prevFailReason) {
+          prevProvider = provider;
+          prevFailReason = "not configured";
+        }
+        continue;
+      }
+
+      const now = Date.now();
+      if (st.cooldownUntil > now) {
+        const left = st.cooldownUntil - now;
+        console.warn(`[llm] Skipping ${provider} (model=${st.model}): 429 cooldown (${left}ms left).`);
+        prevProvider = provider;
+        prevFailReason = `429 cooldown (${left}ms left)`;
+        continue;
+      }
+      if (st.circuitOpenUntil > now) {
+        const left = st.circuitOpenUntil - now;
+        console.warn(`[llm] Skipping ${provider} (model=${st.model}): circuit open (${left}ms left).`);
+        prevProvider = provider;
+        prevFailReason = `circuit open (${left}ms left)`;
+        continue;
+      }
+
+      const remaining = deadline - Date.now();
+      if (remaining <= 50) {
+        console.error(
+          `[llm] Skipping ${provider} fallback (model=${st.model}): timeout budget exhausted (${remaining}ms left).`
         );
-      } else {
-        const remaining = deadline - Date.now();
-        if (remaining > 50) {
-          if (triedGroq || groqFailReason) {
-            stats.fallbacks += 1;
-            console.warn(
-              `[llm] Falling back from groq (${groqModel}) to gemini (${geminiModel}) after: ${groqFailReason}`
-            );
-          }
-          stats.calls += 1;
-          try {
-            const text = await callGemini(geminiKey, geminiModel, req, remaining, fetchFn);
-            recordSuccess("gemini");
-            return {
-              text,
-              provider: "gemini",
-              model: geminiModel,
-              latencyMs: Math.round(performance.now() - start),
-            };
-          } catch (err) {
-            if (err instanceof HttpStatusError && err.status === 429) {
-              record429("gemini", geminiModel, err.retryAfterMs, err.detail);
-            } else {
-              stats.errors += 1;
-              const msg = err instanceof Error ? err.message : String(err);
-              console.error(`[llm] gemini error (model=${geminiModel}): ${msg}`);
-            }
-          }
+        continue;
+      }
+
+      if (prevProvider && prevProvider !== provider && prevFailReason) {
+        totalFallbacks += 1;
+        console.warn(
+          `[llm] Falling back from ${prevProvider} (${states[prevProvider].model}) to ${provider} (${st.model}) after: ${prevFailReason}`
+        );
+      }
+
+      st.calls += 1;
+      try {
+        const text = await invokeProvider(provider, req, remaining);
+        recordSuccess(provider);
+        return {
+          text,
+          provider,
+          model: st.model,
+          latencyMs: Math.round(performance.now() - start),
+        };
+      } catch (err) {
+        if (err instanceof HttpStatusError && err.status === 429) {
+          record429(provider, err.retryAfterMs, err.detail);
+          prevProvider = provider;
+          prevFailReason = "HTTP 429";
         } else {
-          console.error(
-            `[llm] Skipping gemini fallback (model=${geminiModel}): timeout budget exhausted (${remaining}ms left).`
-          );
+          prevFailReason = recordFailure(provider, err);
+          prevProvider = provider;
         }
       }
     }
@@ -363,8 +523,56 @@ export function createLlmClient(config: LlmConfig): LlmClient {
 
   const client = fn as LlmClient;
   client.getStats = () => ({
-    ...stats,
-    cooldownUntil: { ...cooldownUntil },
+    calls: states.gemini.calls + states.groq.calls,
+    rateLimited429: states.gemini.rateLimited429 + states.groq.rateLimited429,
+    fallbacks: totalFallbacks,
+    errors: states.gemini.errors + states.groq.errors,
+    cooldownUntil: {
+      gemini: states.gemini.cooldownUntil,
+      groq: states.groq.cooldownUntil,
+    },
   });
+
+  client.getStatus = (): LlmStatusSnapshot => {
+    const now = Date.now();
+    const snap = (provider: LlmProvider): ProviderHealthSnapshot => {
+      const st = states[provider];
+      let availability: ProviderAvailability = "healthy";
+      if (!st.configured) availability = "unconfigured";
+      else if (st.cooldownUntil > now || st.circuitOpenUntil > now) availability = "cooldown";
+      else if (st.consecutiveFailures > 0) availability = "degraded";
+      return {
+        provider,
+        configured: st.configured,
+        model: st.model,
+        availability,
+        calls: st.calls,
+        successes: st.successes,
+        errors: st.errors,
+        rateLimited429: st.rateLimited429,
+        consecutiveFailures: st.consecutiveFailures,
+        cooldownUntil: st.cooldownUntil,
+        circuitOpenUntil: st.circuitOpenUntil,
+        lastSuccessAt: st.lastSuccessAt,
+        recentErrors: [...st.recentErrors],
+      };
+    };
+
+    return {
+      primaryProvider,
+      fallbackProvider,
+      providers: {
+        gemini: snap("gemini"),
+        groq: snap("groq"),
+      },
+      totals: {
+        calls: states.gemini.calls + states.groq.calls,
+        fallbacks: totalFallbacks,
+        errors: states.gemini.errors + states.groq.errors,
+        rateLimited429: states.gemini.rateLimited429 + states.groq.rateLimited429,
+      },
+    };
+  };
+
   return client;
 }

@@ -8,15 +8,15 @@ import {
 import { InMemorySlidingLimiter } from "../services/chat/rate-limiter.js";
 
 describe("Unified llm() wrapper", () => {
-  it("uses Groq primary and falls back to Gemini on failure", async () => {
+  it("uses Gemini primary and falls back to Groq on failure", async () => {
     const fetchMock = vi.fn(async (url: string | URL | Request) => {
       const target = String(url);
-      if (target.includes("groq.com")) {
+      if (target.includes("googleapis.com")) {
         return new Response("rate limited", { status: 429 });
       }
       return new Response(
         JSON.stringify({
-          candidates: [{ content: { parts: [{ text: '{"flagged":false}' }] } }],
+          choices: [{ finish_reason: "stop", message: { content: '{"flagged":false}' } }],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
@@ -29,7 +29,7 @@ describe("Unified llm() wrapper", () => {
     });
 
     const res = await llm({ system: "sys", user: "hi", timeoutMs: 1500 });
-    expect(res?.provider).toBe("gemini");
+    expect(res?.provider).toBe("groq");
     expect(res?.text).toBe('{"flagged":false}');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -109,6 +109,15 @@ describe("Chat moderation (EN/TA/HI blocklist + LLM with 1.5s timeout)", () => {
       }),
       {
         getStats: () => ({ calls: 1, rateLimited429: 0, fallbacks: 0, errors: 0, cooldownUntil: { groq: 0, gemini: 0 } }),
+        getStatus: () => ({
+          primaryProvider: "gemini" as const,
+          fallbackProvider: "groq" as const,
+          providers: {
+            gemini: { provider: "gemini" as const, configured: false, model: "gemini-2.5-flash", availability: "unconfigured" as const, calls: 0, successes: 0, errors: 0, rateLimited429: 0, consecutiveFailures: 0, cooldownUntil: 0, circuitOpenUntil: 0, lastSuccessAt: null, recentErrors: [] },
+            groq: { provider: "groq" as const, configured: true, model: "llama-3.3-70b-versatile", availability: "healthy" as const, calls: 1, successes: 1, errors: 0, rateLimited429: 0, consecutiveFailures: 0, cooldownUntil: 0, circuitOpenUntil: 0, lastSuccessAt: null, recentErrors: [] },
+          },
+          totals: { calls: 1, fallbacks: 0, errors: 0, rateLimited429: 0 },
+        }),
       }
     );
 
@@ -129,6 +138,15 @@ describe("Chat moderation (EN/TA/HI blocklist + LLM with 1.5s timeout)", () => {
   it("never calls LLM when local blocklist already rejects", async () => {
     const fakeLlm = Object.assign(vi.fn(), {
       getStats: () => ({ calls: 0, rateLimited429: 0, fallbacks: 0, errors: 0, cooldownUntil: { groq: 0, gemini: 0 } }),
+      getStatus: () => ({
+        primaryProvider: "gemini" as const,
+        fallbackProvider: "groq" as const,
+        providers: {
+          gemini: { provider: "gemini" as const, configured: false, model: "gemini-2.5-flash", availability: "unconfigured" as const, calls: 0, successes: 0, errors: 0, rateLimited429: 0, consecutiveFailures: 0, cooldownUntil: 0, circuitOpenUntil: 0, lastSuccessAt: null, recentErrors: [] },
+          groq: { provider: "groq" as const, configured: false, model: "llama-3.3-70b-versatile", availability: "unconfigured" as const, calls: 0, successes: 0, errors: 0, rateLimited429: 0, consecutiveFailures: 0, cooldownUntil: 0, circuitOpenUntil: 0, lastSuccessAt: null, recentErrors: [] },
+        },
+        totals: { calls: 0, fallbacks: 0, errors: 0, rateLimited429: 0 },
+      }),
     });
     const mod = new ChatModerator(fakeLlm, 1500);
     const res = await mod.moderate("bhenchod");

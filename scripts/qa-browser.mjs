@@ -190,7 +190,7 @@ async function main() {
       mobile: false,
     });
 
-    await cdp.send("Page.navigate", { url: baseUrl });
+    await cdp.send("Page.navigate", { url: `${baseUrl}/#live` });
     await waitUntil(
       () =>
         cdp.evalJs(
@@ -441,10 +441,11 @@ async function main() {
     );
     const askReceiptCheck = await cdp.evalJs(`(() => {
       const panel = document.getElementById('ask-input')?.closest('form')?.parentElement;
+      const studio = panel?.parentElement;
       const txt = panel?.innerText || '';
       const hasRawSeq = /\\[seq\\s+\\d+/i.test(txt);
       const chipCount = [...(panel?.querySelectorAll('button') || [])].filter(b => /^#\\d+$/.test(b.textContent?.trim() || '')).length;
-      return { panelHeader: /CRICKETIQ/i.test(txt), hasRawSeq, chipCount };
+      return { panelHeader: /CRICKETIQ/i.test(studio?.innerText || ''), hasRawSeq, chipCount };
     })()`);
     results.keyboard = {
       focusedTag,
