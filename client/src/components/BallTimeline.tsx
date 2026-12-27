@@ -54,6 +54,7 @@ export function BallTimeline({
   onReplayOver,
 }: BallTimelineProps) {
   const [filter, setFilter] = useState<BallFilter>("all");
+  const [overLimit, setOverLimit] = useState<number>(10);
   const [toggledOvers, setToggledOvers] = useState<Map<number, boolean>>(
     () => new Map()
   );
@@ -111,7 +112,7 @@ export function BallTimeline({
     });
   };
 
-  const renderedOvers = overNums
+  const matchingOvers = overNums
     .map((overNum, idx) => {
       const overBallsAsc = [...(byOver.get(overNum) ?? [])].sort(
         (a, b) => a.seq - b.seq
@@ -122,6 +123,11 @@ export function BallTimeline({
       return { overNum, idx, overBallsAsc, filteredDesc };
     })
     .filter((entry) => entry.filteredDesc.length > 0);
+  const renderedOvers =
+    filter === "all" && highlightSeq === null
+      ? matchingOvers.slice(0, overLimit)
+      : matchingOvers;
+  const hiddenOverCount = Math.max(0, matchingOvers.length - renderedOvers.length);
 
   return (
     <div className="space-y-2.5" role="feed" aria-label="Ball by ball commentary feed">
@@ -185,7 +191,11 @@ export function BallTimeline({
             : defaultExpanded;
 
           return (
-            <div key={overNum} className="border border-[#2A323B] bg-[#171C22]">
+            <div
+              key={overNum}
+              style={{ contentVisibility: "auto", containIntrinsicSize: "0 44px" }}
+              className="border border-[#2A323B] bg-[#171C22]"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2A323B] bg-[#11151A] px-3 py-2">
                 <button
                   type="button"
@@ -307,6 +317,15 @@ export function BallTimeline({
             </div>
           );
         })
+      )}
+      {hiddenOverCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setOverLimit((n) => n + 10)}
+          className="w-full border border-[#2A323B] bg-[#11151A] py-2 text-[11px] font-bold tracking-wider text-[#C5F45B] uppercase transition-colors hover:border-[#C5F45B]"
+        >
+          Show older overs ({hiddenOverCount} more)
+        </button>
       )}
     </div>
   );

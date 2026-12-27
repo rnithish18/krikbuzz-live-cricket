@@ -510,6 +510,12 @@ export function App() {
   return (
     <MotionConfig reducedMotion={prefs.reducedMotion ? "always" : "user"}>
     <div className="min-h-screen overflow-x-hidden bg-[#090B0E] pb-16 text-[#F5F7FA] lg:pb-12">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:border focus:border-[#C5F45B] focus:bg-[#090B0E] focus:px-3 focus:py-2 focus:text-xs focus:font-bold focus:text-[#C5F45B] focus:uppercase"
+      >
+        Skip to main content
+      </a>
       <div className="sr-only" aria-live="assertive" aria-atomic="true">
         {live.announcement?.politeness === "assertive" ? live.announcement.text : ""}
       </div>
@@ -836,7 +842,7 @@ export function App() {
               ))}
             </nav>
 
-            <main className="mx-auto max-w-[1440px] px-3 py-3 md:px-5 md:py-4">
+            <main id="main-content" className="mx-auto max-w-[1440px] px-3 py-3 md:px-5 md:py-4">
               {/* Mobile + Tablet (< 1024px) */}
               <div className="space-y-3 lg:hidden">
                 {mobileArenaTab === "live" && (
@@ -1098,7 +1104,7 @@ export function App() {
             />
           </>
         ) : (
-          <main className="mx-auto max-w-[1440px] px-3 py-4 md:px-5 md:py-5">
+          <main id="main-content" className="mx-auto max-w-[1440px] px-3 py-4 md:px-5 md:py-5">
             <motion.div
               key={route}
               initial={{ opacity: 0, y: 6 }}

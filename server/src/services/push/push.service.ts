@@ -1,5 +1,8 @@
-import webpush from "web-push";
+import * as webpushMod from "web-push";
 import type { PrismaClient } from "@prisma/client";
+
+const webpush =
+  (webpushMod as unknown as { default?: typeof webpushMod }).default ?? webpushMod;
 
 export type PushEventKind = "wicket" | "innings_end" | "match_end";
 
