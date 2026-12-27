@@ -1,10 +1,19 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, CheckCircle2, Target, BarChart3 } from "lucide-react";
+import { motion } from "framer-motion";
+import {
+  Lock,
+  CheckCircle2,
+  Target,
+  BarChart3,
+  Play,
+  ArrowRight,
+} from "lucide-react";
 import {
   BALLS_PER_OVER,
   OVER_START,
   PREDICTION_BUCKETS,
+  ballTotalRuns,
   isBallLegal,
   type BallRecord,
   type MatchScorecard,
@@ -22,6 +31,7 @@ interface OverCapsuleProps {
   token: string | null;
   onRequireAuth: () => void;
   onOpenBall: (ball: BallRecord) => void;
+  onReplayOver?: (overNum: number, overBalls: BallRecord[]) => void;
 }
 
 export function OverCapsule({
@@ -31,6 +41,7 @@ export function OverCapsule({
   token,
   onRequireAuth,
   onOpenBall,
+  onReplayOver,
 }: OverCapsuleProps) {
   const queryClient = useQueryClient();
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -45,29 +56,57 @@ export function OverCapsule({
   const currentOverSummary =
     inn?.overs.find((o) => o.over === currentOverNum) ?? null;
 
-  const legalBallsInOver = (currentOverSummary?.balls ?? []).filter((b) =>
-    isBallLegal(b.extraType)
-  );
-  const extraBallsInOver = (currentOverSummary?.balls ?? []).filter(
-    (b) => !isBallLegal(b.extraType)
-  );
+  const allOverBalls = currentOverSummary?.balls ?? [];
+  const legalBallsInOver = allOverBalls.filter((b) => isBallLegal(b.extraType));
+  const extraBallsInOver = allOverBalls.filter((b) => !isBallLegal(b.extraType));
+  const overRuns = allOverBalls.reduce((s, b) => s + ballTotalRuns(b), 0);
+  const overWickets = allOverBalls.filter((b) => b.isWicket).length;
+  const overComplete = legalBallsInOver.length >= BALLS_PER_OVER;
 
-  // Target over for prediction: next unbowled over; in innings 2 final over (or any time in inn 2),
-  // also offer next-cycle Over 1!
+  // Target over for prediction: next unbowled over; in innings 2, also offer next-cycle Over 1!
   const inInnings2 = scorecard.currentInnings === 2;
   const nextSameInningsOver = currentOverNum + 1;
+  const isInningsTransition =
+    !inInnings2 &&
+    (nextSameInningsOver > match.oversPerInnings || scorecard.wickets >= 10);
+  const isCycleTransition =
+    inInnings2 &&
+    (nextSameInningsOver > match.oversPerInnings ||
+      scorecard.wickets >= 10 ||
+      (scorecard.target !== null && scorecard.totalRuns >= scorecard.target));
+
   const defaultTarget =
     nextSameInningsOver > match.oversPerInnings
       ? inInnings2
-        ? { cycle: scorecard.cycle + 1, innings: 1, over: OVER_START, label: `Cycle ${scorecard.cycle + 1} · Inn 1 Ov ${OVER_START}` }
-        : { cycle: scorecard.cycle, innings: 2, over: OVER_START, label: `Inn 2 · Ov ${OVER_START}` }
-      : { cycle: scorecard.cycle, innings: scorecard.currentInnings, over: nextSameInningsOver, label: `Inn ${scorecard.currentInnings} · Ov ${nextSameInningsOver}` };
+        ? {
+            cycle: scorecard.cycle + 1,
+            innings: 1,
+            over: OVER_START,
+            label: `Cycle ${scorecard.cycle + 1} · Inn 1 Ov ${OVER_START}`,
+          }
+        : {
+            cycle: scorecard.cycle,
+            innings: 2,
+            over: OVER_START,
+            label: `Inn 2 · Ov ${OVER_START}`,
+          }
+      : {
+          cycle: scorecard.cycle,
+          innings: scorecard.currentInnings,
+          over: nextSameInningsOver,
+          label: `Inn ${scorecard.currentInnings} · Ov ${nextSameInningsOver}`,
+        };
 
   const [pickNextCycle, setPickNextCycle] = useState(false);
   const canPickNextCycle = inInnings2 && nextSameInningsOver <= match.oversPerInnings;
   const activeTarget =
     canPickNextCycle && pickNextCycle
-      ? { cycle: scorecard.cycle + 1, innings: 1, over: OVER_START, label: `Cycle ${scorecard.cycle + 1} · Inn 1 Ov ${OVER_START}` }
+      ? {
+          cycle: scorecard.cycle + 1,
+          innings: 1,
+          over: OVER_START,
+          label: `Cycle ${scorecard.cycle + 1} · Inn 1 Ov ${OVER_START}`,
+        }
       : defaultTarget;
   const targetKey = `${activeTarget.cycle}:${activeTarget.innings}:${activeTarget.over}`;
 
@@ -93,11 +132,21 @@ export function OverCapsule({
       p.over === activeTarget.over
   );
 
-  // Crowd Meter is fetched for the CURRENT (already-locked) over!
   const { data: crowdCurrent } = useQuery({
-    queryKey: ["crowd-meter", match.id, scorecard.cycle, scorecard.currentInnings, currentOverNum],
+    queryKey: [
+      "crowd-meter",
+      match.id,
+      scorecard.cycle,
+      scorecard.currentInnings,
+      currentOverNum,
+    ],
     queryFn: () =>
-      api.getCrowdMeter(match.id, scorecard.cycle, scorecard.currentInnings, currentOverNum),
+      api.getCrowdMeter(
+        match.id,
+        scorecard.cycle,
+        scorecard.currentInnings,
+        currentOverNum
+      ),
     enabled: currentOverSummary !== null,
     refetchInterval: 8_000,
   });
@@ -137,40 +186,88 @@ export function OverCapsule({
 
   return (
     <div className="space-y-3">
-      {/* Over Capsule: 6 legal slots + separate extras */}
-      <div className="border border-[#272E37] bg-[#171C22] p-3">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="font-display text-base font-bold tracking-wide text-[#F5F7FA] uppercase">
-            Over {currentOverNum} Capsule
-          </span>
-          <span className="inline-flex items-center gap-1 border border-[#272E37] bg-[#11151A] px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-[#FF7438] uppercase">
-            <Lock className="h-3 w-3" aria-hidden="true" />
-            {currentOverSummary ? "LOCKED" : "OPEN"}
-          </span>
+      {/* Over Capsule 2.0: 6 legal slots + progress bar + separate extras + Replay button */}
+      <div className="border border-[#2A323B] bg-[#171C22] p-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="font-display text-base font-bold tracking-wide text-[#F5F7FA] uppercase">
+              Over {currentOverNum} Capsule
+            </span>
+            {allOverBalls.length > 0 && (
+              <span className="border border-[#2A323B] bg-[#11151A] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#C5F45B]">
+                {overRuns}r{overWickets > 0 ? ` · ${overWickets}w` : ""}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {onReplayOver && allOverBalls.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onReplayOver(
+                    currentOverNum,
+                    [...allOverBalls].sort((a, b) => a.seq - b.seq)
+                  )
+                }
+                aria-label={`Replay Over ${currentOverNum}`}
+                className="inline-flex items-center gap-1 border border-[#2A323B] bg-[#11151A] px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-[#C5F45B] uppercase transition-colors hover:border-[#C5F45B]"
+              >
+                <Play className="h-2.5 w-2.5" aria-hidden="true" />
+                Replay
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1 border border-[#2A323B] bg-[#11151A] px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-[#FF7438] uppercase">
+              <Lock className="h-3 w-3" aria-hidden="true" />
+              {currentOverSummary ? "LOCKED" : "OPEN"}
+            </span>
+          </div>
+        </div>
+
+        {/* Legal-ball progress track */}
+        <div
+          className="mb-2 h-1 w-full bg-[#11151A]"
+          aria-label={`${legalBallsInOver.length} of ${BALLS_PER_OVER} legal balls bowled`}
+        >
+          <div
+            className={`h-full transition-all duration-300 ${
+              overComplete ? "bg-[#C5F45B]" : "bg-[#C5F45B]/75"
+            }`}
+            style={{
+              width: `${Math.min(100, (legalBallsInOver.length / BALLS_PER_OVER) * 100)}%`,
+            }}
+          />
         </div>
 
         {/* 6 legal ball slots */}
-        <div className="grid grid-cols-6 gap-1.5" role="list" aria-label={`Over ${currentOverNum} legal deliveries`}>
+        <div
+          className="grid grid-cols-6 gap-1.5"
+          role="list"
+          aria-label={`Over ${currentOverNum} legal deliveries`}
+        >
           {Array.from({ length: BALLS_PER_OVER }, (_, idx) => {
             const ball = legalBallsInOver[idx];
             const badge = ball ? getBallBadge(ball) : null;
             return (
               <div key={idx} role="listitem">
                 {ball && badge ? (
-                  <button
+                  <motion.button
+                    key={ball.seq}
+                    initial={{ opacity: 0, scale: 0.85 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ duration: 0.16 }}
                     type="button"
                     onClick={() => onOpenBall(ball)}
                     aria-label={`Ball ${currentOverNum}.${idx + 1}: ${badge.label}`}
-                    className={`flex h-10 w-full flex-col items-center justify-center border font-display text-lg leading-none tabular-nums transition-transform hover:scale-[1.03] ${badge.cls}`}
+                    className={`flex h-10 w-full flex-col items-center justify-center border font-display text-lg leading-none tabular-nums transition-transform hover:scale-[1.04] ${badge.cls}`}
                   >
                     <span>{badge.code}</span>
                     <span className="font-sans text-[9px] font-normal opacity-80">
                       .{idx + 1}
                     </span>
-                  </button>
+                  </motion.button>
                 ) : (
                   <div
-                    className="flex h-10 w-full items-center justify-center border border-dashed border-[#272E37] bg-[#11151A] font-sans text-[10px] tabular-nums text-[#929BA7]"
+                    className="flex h-10 w-full items-center justify-center border border-dashed border-[#2A323B] bg-[#11151A] font-sans text-[10px] tabular-nums text-[#65707D]"
                     aria-label={`Slot ${idx + 1} pending`}
                   >
                     .{idx + 1}
@@ -183,9 +280,9 @@ export function OverCapsule({
 
         {/* Separate extras tray */}
         {extraBallsInOver.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#272E37] pt-2">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#2A323B] pt-2">
             <span className="text-[10px] font-semibold tracking-wider text-[#929BA7] uppercase">
-              Extras:
+              Extras ({extraBallsInOver.length}):
             </span>
             {extraBallsInOver.map((b) => {
               const badge = getBallBadge(b);
@@ -194,7 +291,7 @@ export function OverCapsule({
                   key={b.seq}
                   type="button"
                   onClick={() => onOpenBall(b)}
-                  className={`border px-1.5 py-0.5 text-[10px] tabular-nums ${badge.cls}`}
+                  className={`border px-1.5 py-0.5 text-[10px] tabular-nums transition-colors hover:border-[#F5F7FA] ${badge.cls}`}
                   aria-label={`${badge.label}, seq ${b.seq}`}
                 >
                   {badge.code}
@@ -204,8 +301,20 @@ export function OverCapsule({
           </div>
         )}
 
+        {/* Innings / Cycle transition banner */}
+        {(isInningsTransition || isCycleTransition) && (
+          <div className="mt-2 flex items-center justify-between gap-2 border border-[#C5F45B]/50 bg-[#C5F45B]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#C5F45B]">
+            <span className="inline-flex items-center gap-1.5">
+              <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {isCycleTransition
+                ? `Cycle ${scorecard.cycle} concluding — Cycle ${scorecard.cycle + 1} Inn 1 Ov 1 open`
+                : `Innings 1 concluding — Inn 2 Ov 1 open`}
+            </span>
+          </div>
+        )}
+
         {/* Crowd Meter — strictly revealed ONLY after lock */}
-        <div className="mt-3 border-t border-[#272E37] pt-2.5">
+        <div className="mt-3 border-t border-[#2A323B] pt-2.5">
           <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold tracking-wider uppercase">
             <span className="inline-flex items-center gap-1 text-[#929BA7]">
               <BarChart3 className="h-3 w-3 text-[#C5F45B]" aria-hidden="true" />
@@ -229,11 +338,14 @@ export function OverCapsule({
                   const count = crowdCurrent.buckets![b] ?? 0;
                   const pct = Math.round((count / crowdCurrent.total) * 100);
                   return (
-                    <div key={b} className="grid grid-cols-[44px_1fr_42px] items-center gap-2 text-[11px] tabular-nums">
+                    <div
+                      key={b}
+                      className="grid grid-cols-[44px_1fr_42px] items-center gap-2 text-[11px] tabular-nums"
+                    >
                       <span className="font-semibold text-[#F5F7FA]">{b}</span>
                       <div className="h-2 w-full bg-[#11151A]">
                         <div
-                          className="h-full bg-[#C5F45B]"
+                          className="h-full bg-[#C5F45B] transition-all duration-300"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -253,7 +365,7 @@ export function OverCapsule({
       </div>
 
       {/* Upcoming Over Prediction Card */}
-      <div className="border border-[#272E37] bg-[#171C22] p-3">
+      <div className="border border-[#2A323B] bg-[#171C22] p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 font-display text-base font-bold tracking-wide text-[#C5F45B] uppercase">
             <Target className="h-4 w-4" aria-hidden="true" />
@@ -263,7 +375,7 @@ export function OverCapsule({
             <button
               type="button"
               onClick={() => setPickNextCycle((v) => !v)}
-              className="border border-[#272E37] bg-[#11151A] px-2 py-0.5 text-[10px] font-semibold tracking-wider text-[#F5F7FA] uppercase hover:border-[#C5F45B]"
+              className="border border-[#2A323B] bg-[#11151A] px-2 py-0.5 text-[10px] font-semibold tracking-wider text-[#F5F7FA] uppercase hover:border-[#C5F45B]"
             >
               {pickNextCycle ? "Switch to next over" : "Predict Cycle +1 Ov 1"}
             </button>
@@ -275,7 +387,12 @@ export function OverCapsule({
         </p>
 
         {activePred ? (
-          <div className="flex items-center justify-between border border-[#C5F45B]/50 bg-[#C5F45B]/10 px-3 py-2 text-xs">
+          <motion.div
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+            className="flex items-center justify-between border border-[#C5F45B]/50 bg-[#C5F45B]/10 px-3 py-2 text-xs"
+          >
             <span className="inline-flex items-center gap-1.5 font-semibold text-[#C5F45B]">
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               Submitted: {activePred.bucket} runs
@@ -283,7 +400,7 @@ export function OverCapsule({
             <span className="text-[11px] uppercase text-[#F5F7FA]">
               {activePred.status}
             </span>
-          </div>
+          </motion.div>
         ) : (
           <div className="grid grid-cols-3 gap-2">
             {PREDICTION_BUCKETS.map((bucket) => (
@@ -292,7 +409,7 @@ export function OverCapsule({
                 type="button"
                 disabled={submitting}
                 onClick={() => handlePredict(bucket)}
-                className="border border-[#272E37] bg-[#11151A] py-2.5 font-display text-lg font-bold tracking-wide tabular-nums text-[#F5F7FA] transition-colors hover:border-[#C5F45B] hover:bg-[#C5F45B] hover:text-[#090B0E] disabled:opacity-50"
+                className="border border-[#2A323B] bg-[#11151A] py-2.5 font-display text-lg font-bold tracking-wide tabular-nums text-[#F5F7FA] transition-colors hover:border-[#C5F45B] hover:bg-[#C5F45B] hover:text-[#090B0E] disabled:opacity-50"
               >
                 {bucket}
               </button>

@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { MotionConfig, motion } from "framer-motion";
 import {
   Activity,
   Home,
@@ -507,6 +508,7 @@ export function App() {
     : "MTT";
 
   return (
+    <MotionConfig reducedMotion={prefs.reducedMotion ? "always" : "user"}>
     <div className="min-h-screen overflow-x-hidden bg-[#090B0E] pb-16 text-[#F5F7FA] lg:pb-12">
       <div className="sr-only" aria-live="assertive" aria-atomic="true">
         {live.announcement?.politeness === "assertive" ? live.announcement.text : ""}
@@ -721,8 +723,21 @@ export function App() {
             className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C5F45B]/60 bg-[#171C22] px-3 py-2 text-xs md:px-5"
           >
             <span className="font-medium text-[#F5F7FA]">
-              You missed <strong className="tabular-nums text-[#C5F45B]">{live.missedCount}</strong>{" "}
-              balls while reconnecting.
+              You missed{" "}
+              <strong className="tabular-nums text-[#C5F45B]">
+                {live.missedCount}
+              </strong>{" "}
+              {live.missedCount === 1 ? "ball" : "balls"} while reconnecting
+              {live.catchUpQueue.length > 0 && (
+                <span className="ml-1 text-[11px] tabular-nums text-[#929BA7]">
+                  (#{live.catchUpQueue[0]!.seq}
+                  {live.catchUpQueue.length > 1
+                    ? `–#${live.catchUpQueue[live.catchUpQueue.length - 1]!.seq}`
+                    : ""}
+                  )
+                </span>
+              )}
+              .
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -842,6 +857,9 @@ export function App() {
                         token={auth.token}
                         onRequireAuth={() => setAuthOpen(true)}
                         onOpenBall={setSelectedBall}
+                        onReplayOver={(overNum, overBalls) =>
+                          setReplay({ title: `Over ${overNum} Replay`, balls: overBalls })
+                        }
                       />
                     </div>
                     <div className="space-y-3">
@@ -944,6 +962,9 @@ export function App() {
                         token={auth.token}
                         onRequireAuth={() => setAuthOpen(true)}
                         onOpenBall={setSelectedBall}
+                        onReplayOver={(overNum, overBalls) =>
+                          setReplay({ title: `Over ${overNum} Replay`, balls: overBalls })
+                        }
                       />
                       <StadiumPulseCard
                         fanCount={live.fanCount}
@@ -1078,6 +1099,12 @@ export function App() {
           </>
         ) : (
           <main className="mx-auto max-w-[1440px] px-3 py-4 md:px-5 md:py-5">
+            <motion.div
+              key={route}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16 }}
+            >
             <Suspense fallback={<PanelSkeleton height="h-96" />}>
               {route === "home" && (
                 <HomeView
@@ -1166,6 +1193,7 @@ export function App() {
                 <AdminView matchId={match.id} user={auth.user} token={auth.token} />
               )}
             </Suspense>
+            </motion.div>
           </main>
         )}
       </div>
@@ -1291,5 +1319,6 @@ export function App() {
         </Suspense>
       )}
     </div>
+    </MotionConfig>
   );
 }

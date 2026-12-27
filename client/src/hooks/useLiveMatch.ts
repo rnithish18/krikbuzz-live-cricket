@@ -77,6 +77,7 @@ export function useLiveMatch({
 
   const bySeqRef = useRef<Map<number, BallRecord>>(new Map());
   const lastSeqRef = useRef<number>(0);
+  const hasConnectedOnceRef = useRef<boolean>(false);
   const reconnectingRef = useRef<boolean>(false);
   const missedBurstRef = useRef<BallRecord[]>([]);
   const burstFlushTimerRef = useRef<number | null>(null);
@@ -124,8 +125,13 @@ export function useLiveMatch({
   const flushMissedBanner = useCallback(() => {
     const captured = missedBurstRef.current;
     missedBurstRef.current = [];
-    if (captured.length >= 2) {
-      setMissedQueue(captured.sort((a, b) => a.seq - b.seq));
+    if (captured.length === 0) return;
+    // Deduplicate strictly by seq and preserve ascending delivery order.
+    const unique = new Map<number, BallRecord>();
+    for (const b of captured) unique.set(b.seq, b);
+    const ordered = [...unique.values()].sort((a, b) => a.seq - b.seq);
+    if (ordered.length >= 1) {
+      setMissedQueue(ordered);
     }
   }, []);
 
@@ -214,8 +220,18 @@ export function useLiveMatch({
         return;
       }
 
+      if (wsRef.current) {
+        const prev = wsRef.current;
+        wsRef.current = null;
+        prev.close();
+      }
+      if (burstFlushTimerRef.current !== null) {
+        window.clearTimeout(burstFlushTimerRef.current);
+        burstFlushTimerRef.current = null;
+      }
+
       const since = Math.max(lastSeqRef.current, initialSinceRef.current);
-      const isReconnect = lastSeqRef.current > 0;
+      const isReconnect = hasConnectedOnceRef.current && lastSeqRef.current > 0;
       setStatus(isReconnect ? "reconnecting" : "connecting");
       reconnectingRef.current = isReconnect;
       missedBurstRef.current = [];
@@ -224,16 +240,28 @@ export function useLiveMatch({
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (disposed) {
+        if (disposed || wsRef.current !== ws) {
           ws.close();
           return;
         }
+        hasConnectedOnceRef.current = true;
         retryDelayRef.current = 600;
         setStatus("live");
+        // If reconnecting with 0 missed balls, clear reconnectingRef after 1400ms (< 1 simulator tick)
+        // so slow DB replays aren't cut off and later live balls aren't misclassified as missed.
+        if (reconnectingRef.current) {
+          if (burstFlushTimerRef.current !== null) {
+            window.clearTimeout(burstFlushTimerRef.current);
+          }
+          burstFlushTimerRef.current = window.setTimeout(() => {
+            reconnectingRef.current = false;
+            flushMissedBanner();
+          }, 1400);
+        }
       };
 
       ws.onmessage = (msg) => {
-        if (disposed) return;
+        if (disposed || wsRef.current !== ws) return;
         let ev: WsEvent;
         try {
           ev = JSON.parse(String(msg.data)) as WsEvent;
@@ -289,7 +317,7 @@ export function useLiveMatch({
             burstFlushTimerRef.current = window.setTimeout(() => {
               reconnectingRef.current = false;
               flushMissedBanner();
-            }, 350);
+            }, 450);
           } else {
             triggerFeedback(ev);
             onLiveEventRef.current?.(ev);
@@ -352,7 +380,7 @@ export function useLiveMatch({
       };
 
       ws.onclose = () => {
-        if (disposed) return;
+        if (disposed || wsRef.current !== ws) return;
         if (typeof navigator !== "undefined" && !navigator.onLine) {
           setStatus("offline");
           return;

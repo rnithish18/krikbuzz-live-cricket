@@ -145,9 +145,15 @@ export function Scoreboard({
                 </span>
               </div>
               <div className="flex items-baseline gap-2.5">
-                <span className="font-display text-5xl leading-none font-extrabold tabular-nums text-[#F5F7FA] sm:text-6xl">
+                <motion.span
+                  key={`${scorecard.totalRuns}-${scorecard.wickets}`}
+                  initial={{ opacity: 0.72, y: -3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.16 }}
+                  className="font-display text-5xl leading-none font-extrabold tabular-nums text-[#F5F7FA] sm:text-6xl"
+                >
                   {scorecard.totalRuns}/{scorecard.wickets}
-                </span>
+                </motion.span>
                 <div className="flex flex-col text-xs leading-tight tabular-nums">
                   <span className="font-semibold text-[#F5F7FA]">
                     {scorecard.oversDisplay} ov
