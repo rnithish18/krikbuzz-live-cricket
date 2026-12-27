@@ -15,18 +15,30 @@ export interface BatterStats {
   sixes: number;
   isOut: boolean;
   dismissalType: DismissalType | null;
+  dismissalBowler: string | null;
   strikeRate: number;
 }
 
 export interface BowlerStats {
   name: string;
   legalBalls: number;
+  maidens: number;
   oversDisplay: string;
   runsConceded: number;
   wickets: number;
   wides: number;
   noBalls: number;
   economy: number;
+}
+
+export interface FallOfWicket {
+  wicketNumber: number;
+  runs: number;
+  oversDisplay: string;
+  batter: string;
+  dismissalType: DismissalType;
+  bowler: string;
+  seq: number;
 }
 
 export interface OverSummary {
@@ -68,6 +80,7 @@ export interface InningsScorecard {
   batters: BatterStats[];
   bowlers: BowlerStats[];
   overs: OverSummary[];
+  fallOfWickets: FallOfWicket[];
   partnership: PartnershipStats;
   currentBatter: string | null;
   currentNonStriker: string | null;
@@ -246,6 +259,7 @@ function reduceInnings(
       sixes: number;
       isOut: boolean;
       dismissalType: DismissalType | null;
+      dismissalBowler: string | null;
     }
   >();
 
@@ -254,6 +268,7 @@ function reduceInnings(
     {
       name: string;
       legalBalls: number;
+      maidens: number;
       runsConceded: number;
       wickets: number;
       wides: number;
@@ -262,6 +277,7 @@ function reduceInnings(
   >();
 
   const oversMap = new Map<number, BallRecord[]>();
+  const fallOfWickets: FallOfWicket[] = [];
 
   const ensureBatter = (name: string) => {
     let entry = battersMap.get(name);
@@ -274,6 +290,7 @@ function reduceInnings(
         sixes: 0,
         isOut: false,
         dismissalType: null,
+        dismissalBowler: null,
       };
       battersMap.set(name, entry);
     }
@@ -286,6 +303,7 @@ function reduceInnings(
       entry = {
         name,
         legalBalls: 0,
+        maidens: 0,
         runsConceded: 0,
         wickets: 0,
         wides: 0,
@@ -352,8 +370,19 @@ function reduceInnings(
       }
       const outName = ball.strikerOut === false ? ball.nonStriker : ball.batter;
       const outBatter = ensureBatter(outName);
+      const dType = ball.dismissalType ?? "BOWLED";
       outBatter.isOut = true;
-      outBatter.dismissalType = ball.dismissalType ?? "BOWLED";
+      outBatter.dismissalType = dType;
+      outBatter.dismissalBowler = dType === "RUN_OUT" ? null : ball.bowler;
+      fallOfWickets.push({
+        wicketNumber: wickets,
+        runs,
+        oversDisplay: formatOvers(legalBalls),
+        batter: outName,
+        dismissalType: dType,
+        bowler: ball.bowler,
+        seq: ball.seq,
+      });
       pRuns = 0;
       pBalls = 0;
       pStartSeq = null;
@@ -372,18 +401,31 @@ function reduceInnings(
     strikeRate: b.balls === 0 ? 0 : (b.runs * 100) / b.balls,
   }));
 
-  const bowlers: BowlerStats[] = [...bowlersMap.values()].map((bw) => ({
-    ...bw,
-    oversDisplay: formatOvers(bw.legalBalls),
-    economy: computeRunRate(bw.runsConceded, bw.legalBalls),
-  }));
-
   const overKeys = [...oversMap.keys()].sort((a, b) => a - b);
   const overs: OverSummary[] = overKeys.map((overNum) => {
     const overBalls = oversMap.get(overNum) ?? [];
     const overRuns = overBalls.reduce((sum, b) => sum + ballTotalRuns(b), 0);
     const overWickets = overBalls.filter((b) => b.isWicket).length;
     const overLegalBalls = overBalls.filter((b) => isBallLegal(b.extraType)).length;
+
+    // Credit maiden for a complete 6-legal-ball single-bowler over with 0 runs charged to the bowler.
+    // Byes and leg byes do not spoil a maiden in standard cricket scoring.
+    if (overLegalBalls >= BALLS_PER_OVER && overBalls.length > 0) {
+      const bowlersInOver = new Set(overBalls.map((b) => b.bowler));
+      if (bowlersInOver.size === 1) {
+        const chargedRuns = overBalls.reduce((sum, b) => {
+          if (b.extraType === "WIDE") return sum + b.extraRuns;
+          if (b.extraType === "NO_BALL") return sum + b.batterRuns + b.extraRuns;
+          if (b.extraType === "NONE") return sum + b.batterRuns;
+          return sum;
+        }, 0);
+        if (chargedRuns === 0) {
+          const bw = bowlersMap.get(overBalls[0]!.bowler);
+          if (bw) bw.maidens += 1;
+        }
+      }
+    }
+
     return {
       over: overNum,
       runs: overRuns,
@@ -396,6 +438,12 @@ function reduceInnings(
       balls: overBalls,
     };
   });
+
+  const bowlers: BowlerStats[] = [...bowlersMap.values()].map((bw) => ({
+    ...bw,
+    oversDisplay: formatOvers(bw.legalBalls),
+    economy: computeRunRate(bw.runsConceded, bw.legalBalls),
+  }));
 
   const lastBall = balls.length > 0 ? balls[balls.length - 1]! : null;
 
@@ -414,6 +462,7 @@ function reduceInnings(
     batters,
     bowlers,
     overs,
+    fallOfWickets,
     partnership: {
       runs: pRuns,
       balls: pBalls,

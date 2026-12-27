@@ -16,6 +16,7 @@ export type AppRoute =
   | "fanzone"
   | "cricketiq"
   | "leaderboard"
+  | "squads"
   | "history"
   | "profile"
   | "settings"

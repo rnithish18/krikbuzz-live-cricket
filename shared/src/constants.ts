@@ -39,3 +39,32 @@ export type AskIntent = (typeof ASK_INTENTS)[number];
 
 export const UNVERIFIED_ANSWER =
   "I couldn't verify that from the available match data.";
+
+// Single source of truth for the fictional simulated T20 rosters.
+export const TEAM_A_PLAYERS = [
+  "A. Rao",
+  "K. Verma",
+  "D. Nair",
+  "S. Kulkarni",
+  "R. Menon",
+  "V. Joshi",
+  "P. Deshmukh",
+  "T. Subramanian",
+  "N. Chawla",
+  "M. Rathore",
+  "H. Bhandari",
+] as const;
+
+export const TEAM_B_PLAYERS = [
+  "R. Iyer",
+  "A. Sharma",
+  "J. Gill",
+  "K. Pillai",
+  "S. Reddy",
+  "M. Chatterjee",
+  "V. Malhotra",
+  "N. Krishnan",
+  "D. Patel",
+  "G. Bhatia",
+  "P. Das",
+] as const;

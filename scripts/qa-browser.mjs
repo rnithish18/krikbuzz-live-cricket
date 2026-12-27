@@ -507,14 +507,14 @@ async function main() {
     );
     await cdp.screenshot("qa-mobile-360-catchup.png");
     await cdp.evalJs(
-      `[...document.querySelectorAll('nav button')].find(b => /RANKS/i.test(b.textContent || ''))?.click()`
+      `[...document.querySelectorAll('nav[aria-label="Match sections"] button')].find(b => /SCORECARD/i.test(b.textContent || ''))?.click()`
     );
     await new Promise((r) => setTimeout(r, 400));
     const mRanks = await cdp.evalJs(
       `({ scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth })`
     );
     await cdp.evalJs(
-      `[...document.querySelectorAll('nav button')].find(b => /BALLS/i.test(b.textContent || ''))?.click()`
+      `[...document.querySelectorAll('nav[aria-label="Match sections"] button')].find(b => /LIVE/i.test(b.textContent || ''))?.click()`
     );
     results.mobile = { mOverflow, mRanks };
 

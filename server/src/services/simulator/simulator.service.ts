@@ -3,6 +3,8 @@ import {
   DEMO_MATCH_ID,
   MAX_WICKETS,
   OVER_START,
+  TEAM_A_PLAYERS,
+  TEAM_B_PLAYERS,
   ballTotalRuns,
   isBallLegal,
   reduce,
@@ -12,40 +14,13 @@ import {
   type ExtraType,
   type MatchSummary,
 } from "@krikbuzz/shared";
+export { TEAM_A_PLAYERS, TEAM_B_PLAYERS };
 import type { EventBus } from "../../realtime/event-bus.js";
 import {
   toBallWsEvent,
   type MatchRepository,
   type NewBallData,
 } from "../match/match.repository.js";
-
-export const TEAM_A_PLAYERS = [
-  "A. Rao",
-  "K. Verma",
-  "D. Nair",
-  "S. Kulkarni",
-  "R. Menon",
-  "V. Joshi",
-  "P. Deshmukh",
-  "T. Subramanian",
-  "N. Chawla",
-  "M. Rathore",
-  "H. Bhandari",
-] as const;
-
-export const TEAM_B_PLAYERS = [
-  "R. Iyer",
-  "A. Sharma",
-  "J. Gill",
-  "K. Pillai",
-  "S. Reddy",
-  "M. Chatterjee",
-  "V. Malhotra",
-  "N. Krishnan",
-  "D. Patel",
-  "G. Bhatia",
-  "P. Das",
-] as const;
 
 export const ALL_SIM_PLAYERS: readonly string[] = [
   ...TEAM_A_PLAYERS,
