@@ -11,8 +11,13 @@
   },
   "dependencies": {
     "@krikbuzz/shared": "*",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-query": "^5.108.10",
+    "framer-motion": "^15.0.3",
+    "lucide-react": "^1.96.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@types/react": "^19.1.0",

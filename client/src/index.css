@@ -1,0 +1,70 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #090b0e;
+  --color-surface: #11151a;
+  --color-card: #171c22;
+  --color-lime: #c5f45b;
+  --color-orange: #ff7438;
+  --color-ink: #f5f7fa;
+  --color-muted: #929ba7;
+  --color-border: #272e37;
+  --font-display: "Barlow Condensed", "Arial Narrow", "Impact", sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  background-color: #090b0e;
+  color: #f5f7fa;
+  font-family: var(--font-sans);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #090b0e;
+  color: #f5f7fa;
+  overflow-x: hidden;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.01em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid #c5f45b;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Custom crisp scrollbar for broadcast panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #090b0e;
+}
+::-webkit-scrollbar-thumb {
+  background: #272e37;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3b4654;
+}

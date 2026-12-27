@@ -122,7 +122,11 @@ function toMatchSummary(row: DbMatch): MatchSummary {
   };
 }
 
-function toBallRecord(row: DbBall, commentary?: string): BallRecord {
+function toBallRecord(
+  row: DbBall,
+  commentary?: string,
+  commentarySource?: "TEMPLATE" | "LLM"
+): BallRecord {
   return {
     matchId: row.matchId,
     seq: row.seq,
@@ -140,6 +144,7 @@ function toBallRecord(row: DbBall, commentary?: string): BallRecord {
     dismissalType: (row.dismissalType as DismissalType | null) ?? null,
     strikerOut: row.strikerOut,
     ...(commentary !== undefined ? { commentary } : {}),
+    ...(commentarySource !== undefined ? { commentarySource } : {}),
     timestamp: row.createdAt.toISOString(),
   };
 }
@@ -170,8 +175,13 @@ export class PrismaMatchRepository implements MatchRepository {
     const commentaries = await this.prisma.commentary.findMany({
       where: { matchId, ballSeq: { in: seqs } },
     });
-    const commMap = new Map(commentaries.map((c) => [c.ballSeq, c.content]));
-    return rows.map((r) => toBallRecord(r, commMap.get(r.seq)));
+    const commMap = new Map(
+      commentaries.map((c) => [c.ballSeq, { content: c.content, source: c.source as "TEMPLATE" | "LLM" }])
+    );
+    return rows.map((r) => {
+      const c = commMap.get(r.seq);
+      return toBallRecord(r, c?.content, c?.source);
+    });
   }
 
   async getBallsSincePage(
@@ -190,8 +200,13 @@ export class PrismaMatchRepository implements MatchRepository {
     const commentaries = await this.prisma.commentary.findMany({
       where: { matchId, ballSeq: { in: seqs } },
     });
-    const commMap = new Map(commentaries.map((c) => [c.ballSeq, c.content]));
-    return rows.map((r) => toBallRecord(r, commMap.get(r.seq)));
+    const commMap = new Map(
+      commentaries.map((c) => [c.ballSeq, { content: c.content, source: c.source as "TEMPLATE" | "LLM" }])
+    );
+    return rows.map((r) => {
+      const c = commMap.get(r.seq);
+      return toBallRecord(r, c?.content, c?.source);
+    });
   }
 
   async getBallsForCycle(matchId: string, cycle: number): Promise<BallRecord[]> {

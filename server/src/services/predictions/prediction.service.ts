@@ -54,6 +54,16 @@ export interface OverScoreResult {
   actualBucket: PredictionBucket | null;
 }
 
+export interface CrowdMeterResult {
+  matchId: string;
+  cycle: number;
+  innings: number;
+  over: number;
+  locked: boolean;
+  total: number;
+  buckets: Record<PredictionBucket, number> | null;
+}
+
 export interface CrowdCounts {
   matchId: string;
   cycle: number;
@@ -494,5 +504,57 @@ export class PredictionService {
       }
     }
     return { matchId, cycle, innings, over, total, buckets };
+  }
+
+  /**
+   * Crowd Meter: reveals bucket split strictly AFTER the over locks
+   * (first delivery stored, or match progressed past that over/innings/cycle).
+   */
+  async getCrowdMeter(
+    matchId: string,
+    cycle: number,
+    innings: number,
+    over: number
+  ): Promise<CrowdMeterResult> {
+    const match = await this.prisma.match.findUnique({ where: { id: matchId } });
+    if (!match) {
+      throw new PredictionError("Match not found", 404);
+    }
+
+    const lockedBall = await this.prisma.ball.findFirst({
+      where: {
+        matchId,
+        OR: [
+          { cycle, innings, over },
+          { cycle: { gt: cycle } },
+          { cycle, innings: { gt: innings } },
+          { cycle, innings, over: { gt: over } },
+        ],
+      },
+      select: { id: true },
+    });
+
+    const counts = await this.getCrowdCounts(matchId, cycle, innings, over);
+    if (!lockedBall) {
+      return {
+        matchId,
+        cycle,
+        innings,
+        over,
+        locked: false,
+        total: counts.total,
+        buckets: null,
+      };
+    }
+
+    return {
+      matchId,
+      cycle,
+      innings,
+      over,
+      locked: true,
+      total: counts.total,
+      buckets: counts.buckets,
+    };
   }
 }

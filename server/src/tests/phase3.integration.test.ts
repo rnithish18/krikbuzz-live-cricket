@@ -233,9 +233,27 @@ describeLive("Phase 3 real PostgreSQL + Redis two-instance integration", () => {
       .send({ innings: 1, over: OVER_START, bucket: "11+" });
     expect(p3.status).toBe(201);
 
+    // Before ball 1 is stored: Crowd Meter hides bucket split!
+    const meterBefore = await request(appB).get(
+      `/api/matches/${matchId}/predictions/crowd?cycle=1&innings=1&over=${OVER_START}`
+    );
+    expect(meterBefore.status).toBe(200);
+    expect(meterBefore.body.locked).toBe(false);
+    expect(meterBefore.body.total).toBe(3);
+    expect(meterBefore.body.buckets).toBeNull();
+
     // Store ball 1 (1 run) -> over 1 is now LOCKED!
     const b1 = await simA.tick({ force: true });
     expect(b1?.over).toBe(OVER_START);
+
+    // After ball 1 is stored: Crowd Meter reveals split!
+    const meterAfter = await request(appB).get(
+      `/api/matches/${matchId}/predictions/crowd?cycle=1&innings=1&over=${OVER_START}`
+    );
+    expect(meterAfter.status).toBe(200);
+    expect(meterAfter.body.locked).toBe(true);
+    expect(meterAfter.body.total).toBe(3);
+    expect(meterAfter.body.buckets).toEqual({ "0-5": 1, "6-10": 1, "11+": 1 });
 
     // Late prediction for over 1 -> 409.
     const fanLate = await signupFan("late");

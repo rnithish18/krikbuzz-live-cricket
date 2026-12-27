@@ -35,6 +35,7 @@ export interface BallRecord {
   dismissalType: DismissalType | null;
   strikerOut?: boolean;
   commentary?: string;
+  commentarySource?: "TEMPLATE" | "LLM";
   timestamp: string;
 }
 

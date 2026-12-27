@@ -77,5 +77,35 @@ export function createPredictionRouter(
     }
   });
 
+  // Additive Crowd Meter endpoint (public; reveals prediction split ONLY after over locks).
+  router.get("/:id/predictions/crowd", async (req, res, next) => {
+    try {
+      const matchId = getParamId(req.params.id);
+      if (!matchId) {
+        res.status(400).json({ error: "Invalid match ID" });
+        return;
+      }
+      const cycle = Number(req.query.cycle);
+      const innings = Number(req.query.innings);
+      const over = Number(req.query.over);
+      if (
+        !Number.isInteger(cycle) || cycle < 1 ||
+        !Number.isInteger(innings) || innings < 1 || innings > 2 ||
+        !Number.isInteger(over) || over < 1
+      ) {
+        res.status(400).json({ error: "Query parameters cycle, innings, and over must be valid positive integers" });
+        return;
+      }
+      const meter = await predictions.getCrowdMeter(matchId, cycle, innings, over);
+      res.status(200).json(meter);
+    } catch (err) {
+      if (err instanceof PredictionError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
   return router;
 }
