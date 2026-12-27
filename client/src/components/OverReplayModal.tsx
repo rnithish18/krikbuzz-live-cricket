@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { ballTotalRuns, isBallLegal, type BallRecord } from "@krikbuzz/shared";
+import { modalOverlayVariants, modalPanelVariants } from "../motion/motionTokens";
 import { describeBallOutcome, getBallBadge } from "./ballFormat";
 
 interface OverReplayModalProps {
@@ -89,7 +90,11 @@ export function OverReplayModal({
     current.isWicket || current.batterRuns === 4 || current.batterRuns === 6;
 
   return (
-    <div
+    <motion.div
+      variants={modalOverlayVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3"
       role="dialog"
       aria-modal="true"
@@ -98,7 +103,13 @@ export function OverReplayModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md border border-[#2A323B] bg-[#11151A]">
+      <motion.div
+        variants={modalPanelVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
+        className="w-full max-w-md border border-[#2A323B] bg-[#11151A]"
+      >
         <div className="flex items-center justify-between border-b border-[#2A323B] bg-[#171C22] px-4 py-3">
           <div>
             <p className="text-[9px] font-bold tracking-widest text-[#C5F45B] uppercase">
@@ -300,7 +311,7 @@ export function OverReplayModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

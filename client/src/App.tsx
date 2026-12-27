@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MotionConfig, motion } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   Activity,
   Home,
@@ -86,6 +86,12 @@ import {
 import { Scoreboard } from "./components/Scoreboard";
 import { SummaryCard } from "./components/SummaryCard";
 import { useLiveMatch } from "./hooks/useLiveMatch";
+import {
+  SNAPPY_SPRING,
+  drawerBottomVariants,
+  modalOverlayVariants,
+  usePageVisible,
+} from "./motion/motionTokens";
 import {
   clearStoredAuth,
   loadStoredAuth,
@@ -203,6 +209,8 @@ export function App() {
   const [vaultSavedAt, setVaultSavedAt] = useState<string | null>(() => loadOfflineVault()?.savedAt ?? null);
   const [notifHint, setNotifHint] = useState<string | null>(null);
   const lastAlertRef = useRef<number>(0);
+  // Pause nonessential ambient CSS animations while the browser tab is hidden.
+  usePageVisible();
 
   const navigate = useCallback((next: AppRoute) => {
     setRoute(next);
@@ -441,7 +449,12 @@ export function App() {
   const liveWinProb = useMemo(
     () =>
       match
-        ? computeWinProbability(scorecard, match.oversPerInnings, match.battingTeam, match.bowlingTeam)
+        ? computeWinProbability(
+            scorecard,
+            match.oversPerInnings,
+            scorecard.currentInnings === 1 ? match.teamA : match.teamB,
+            scorecard.currentInnings === 1 ? match.teamB : match.teamA
+          )
         : analyticsQuery.data?.winProbability,
     [match, scorecard, analyticsQuery.data?.winProbability]
   );
@@ -509,14 +522,14 @@ export function App() {
   ];
 
   const battingShort = match
-    ? match.battingTeam === match.teamA
+    ? scorecard.currentInnings === 1
       ? match.teamAShort
       : match.teamBShort
     : "APX";
   const bowlingShort = match
-    ? match.bowlingTeam === match.teamA
-      ? match.teamAShort
-      : match.teamBShort
+    ? scorecard.currentInnings === 1
+      ? match.teamBShort
+      : match.teamAShort
     : "MTT";
 
   return (
@@ -572,21 +585,29 @@ export function App() {
                     aria-current={active ? "page" : undefined}
                     aria-label={label}
                     title={label}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                    className={`relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors active:scale-[0.98] ${
                       active
-                        ? "bg-[#C5F45B] font-bold text-[#080A0D]"
+                        ? "font-bold text-[#080A0D]"
                         : adminOnly
                           ? "text-[#FF7438] hover:bg-[#151B22]"
                           : "text-[#929BA7] hover:bg-[#151B22] hover:text-[#F5F7FA]"
                     } ${sidebarExpanded ? "justify-between" : "justify-center px-0"}`}
                   >
-                    <span className="flex min-w-0 items-center gap-2.5">
+                    {active && (
+                      <motion.span
+                        layoutId="sidebar-active-pill"
+                        transition={SNAPPY_SPRING}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-lg bg-[#C5F45B]"
+                      />
+                    )}
+                    <span className="relative flex min-w-0 items-center gap-2.5">
                       <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                       {sidebarExpanded && <span className="truncate">{label}</span>}
                     </span>
                     {sidebarExpanded && id === "live" && (
                       <span
-                        className={`h-2 w-2 rounded-full ${
+                        className={`kb-live-dot relative h-2 w-2 rounded-full ${
                           active ? "bg-[#080A0D]" : "bg-[#C5F45B]"
                         }`}
                         aria-hidden="true"
@@ -648,7 +669,7 @@ export function App() {
                 className="flex items-center gap-1.5 text-left"
               >
                 <KrikbuzzMark size="sm" />
-                <span className="font-display text-xl font-extrabold italic tracking-wider text-[#F5F7FA] uppercase">
+                <span className="whitespace-nowrap font-display text-base font-extrabold italic tracking-wider text-[#F5F7FA] uppercase sm:text-xl">
                   KRIKBUZZ <span className="text-[#C5F45B]">LIVE</span>
                 </span>
               </button>
@@ -877,14 +898,20 @@ export function App() {
                   type="button"
                   onClick={() => setMobileArenaTab(id)}
                   aria-current={mobileArenaTab === id ? "page" : undefined}
-                  className={`flex flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-2 text-[9px] font-bold tracking-wide uppercase sm:flex-row sm:gap-1.5 sm:py-2.5 sm:text-[11px] sm:tracking-wider ${
-                    mobileArenaTab === id
-                      ? "border-[#FF7438] text-[#FF7438]"
-                      : "border-transparent text-[#929BA7]"
+                  className={`relative flex flex-col items-center justify-center gap-0.5 px-1 py-2 text-[9px] font-bold tracking-wide uppercase transition-colors sm:flex-row sm:gap-1.5 sm:py-2.5 sm:text-[11px] sm:tracking-wider ${
+                    mobileArenaTab === id ? "text-[#FF7438]" : "text-[#929BA7]"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="whitespace-nowrap">{label}</span>
+                  {mobileArenaTab === id && (
+                    <motion.span
+                      layoutId="mobile-arena-tab"
+                      transition={SNAPPY_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-0.5 bg-[#FF7438]"
+                    />
+                  )}
                 </button>
               ))}
             </nav>
@@ -897,6 +924,7 @@ export function App() {
                     <div className="space-y-3">
                       <OverCircularStrip
                         scorecard={scorecard}
+                        lastLiveSeq={live.lastLiveSeq}
                         onOpenBall={setSelectedBall}
                         onReplayOver={(overNum, overBalls) =>
                           setReplay({ title: `Over ${overNum} Replay`, balls: overBalls })
@@ -925,6 +953,7 @@ export function App() {
                         scorecard={scorecard}
                         user={auth.user}
                         token={auth.token}
+                        lastLiveSeq={live.lastLiveSeq}
                         onRequireAuth={() => setAuthOpen(true)}
                         onOpenBall={setSelectedBall}
                         onReplayOver={(overNum, overBalls) =>
@@ -1032,6 +1061,7 @@ export function App() {
                     <div className="xl:col-span-5">
                       <OverCircularStrip
                         scorecard={scorecard}
+                        lastLiveSeq={live.lastLiveSeq}
                         onOpenBall={setSelectedBall}
                         onReplayOver={(overNum, overBalls) =>
                           setReplay({ title: `Over ${overNum} Replay`, balls: overBalls })
@@ -1081,14 +1111,22 @@ export function App() {
                         role="tab"
                         aria-selected={centerTab === id}
                         onClick={() => setCenterTab(id)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                        className={`relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors active:scale-[0.97] ${
                           centerTab === id
-                            ? "bg-[#FF7438] text-[#080A0D]"
+                            ? "text-[#080A0D]"
                             : "text-[#929BA7] hover:bg-[#1D252E] hover:text-[#F5F7FA]"
                         }`}
                       >
-                        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        {label}
+                        {centerTab === id && (
+                          <motion.span
+                            layoutId="desktop-center-tab"
+                            transition={SNAPPY_SPRING}
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-lg bg-[#FF7438]"
+                          />
+                        )}
+                        <Icon className="relative h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span className="relative">{label}</span>
                       </button>
                     ))}
                   </div>
@@ -1130,6 +1168,7 @@ export function App() {
                           scorecard={scorecard}
                           user={auth.user}
                           token={auth.token}
+                          lastLiveSeq={live.lastLiveSeq}
                           onRequireAuth={() => setAuthOpen(true)}
                           onOpenBall={setSelectedBall}
                           onReplayOver={(overNum, overBalls) =>
@@ -1179,13 +1218,21 @@ export function App() {
                           key={id}
                           type="button"
                           onClick={() => setRightTab(id)}
-                          className={`border-b-2 py-2.5 text-[11px] font-bold transition-colors ${
+                          className={`relative py-2.5 text-[11px] font-bold transition-colors ${
                             rightTab === id
-                              ? "border-[#FF7438] text-[#F5F7FA]"
-                              : "border-transparent text-[#929BA7] hover:text-[#F5F7FA]"
+                              ? "text-[#F5F7FA]"
+                              : "text-[#929BA7] hover:text-[#F5F7FA]"
                           }`}
                         >
                           {label}
+                          {rightTab === id && (
+                            <motion.span
+                              layoutId="desktop-right-tab"
+                              transition={SNAPPY_SPRING}
+                              aria-hidden="true"
+                              className="absolute inset-x-0 bottom-0 h-0.5 bg-[#FF7438]"
+                            />
+                          )}
                         </button>
                       ))}
                     </div>
@@ -1248,6 +1295,7 @@ export function App() {
             <BottomBroadcastStrip
               match={match}
               scorecard={scorecard}
+              lastLiveSeq={live.lastLiveSeq}
               onOpenBall={setSelectedBall}
               onSelectPlayer={setSelectedPlayer}
             />
@@ -1374,10 +1422,18 @@ export function App() {
             type="button"
             onClick={() => navigate(id)}
             aria-current={route === id ? "page" : undefined}
-            className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[9px] font-semibold uppercase sm:text-[10px] ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[9px] font-semibold uppercase transition-colors active:scale-95 sm:text-[10px] ${
               route === id ? "text-[#C5F45B]" : "text-[#929BA7]"
             }`}
           >
+            {route === id && (
+              <motion.span
+                layoutId="mobile-nav-indicator"
+                transition={SNAPPY_SPRING}
+                aria-hidden="true"
+                className="absolute top-0 inset-x-3 h-0.5 rounded-full bg-[#C5F45B]"
+              />
+            )}
             <Icon className="h-4 w-4" aria-hidden="true" />
             <span className="truncate">{label}</span>
           </button>
@@ -1385,8 +1441,14 @@ export function App() {
       </nav>
 
       {/* Mobile More Drawer */}
+      <AnimatePresence>
       {moreOpen && (
-        <div
+        <motion.div
+          key="more-drawer-overlay"
+          variants={modalOverlayVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
           className="fixed inset-0 z-50 flex items-end bg-black/75 lg:hidden"
           role="dialog"
           aria-modal="true"
@@ -1395,7 +1457,13 @@ export function App() {
             if (e.target === e.currentTarget) setMoreOpen(false);
           }}
         >
-          <div className="w-full border-t border-[#2A323B] bg-[#11151A] p-4">
+          <motion.div
+            variants={drawerBottomVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="w-full border-t border-[#2A323B] bg-[#11151A] p-4"
+          >
             <div className="mb-3 flex items-center justify-between">
               <span className="font-heading text-sm font-bold uppercase text-[#F5F7FA]">
                 More Destinations
@@ -1431,9 +1499,10 @@ export function App() {
                 </button>
               ))}
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       <AuthDrawer
         open={authOpen}
@@ -1453,28 +1522,32 @@ export function App() {
           />
         </Suspense>
       )}
-      {replay && (
-        <Suspense fallback={null}>
-          <OverReplayModal
-            title={replay.title}
-            balls={replay.balls}
-            onClose={() => setReplay(null)}
-          />
-        </Suspense>
-      )}
-      {searchOpen && (
-        <Suspense fallback={null}>
-          <SearchCommandModal
-            open={searchOpen}
-            balls={live.balls}
-            history={historyQuery.data?.history ?? []}
-            onClose={() => setSearchOpen(false)}
-            onSelectPlayer={setSelectedPlayer}
-            onOpenSeq={handleOpenSeq}
-            onNavigate={navigate}
-          />
-        </Suspense>
-      )}
+      <AnimatePresence>
+        {replay && (
+          <Suspense key="replay-modal" fallback={null}>
+            <OverReplayModal
+              title={replay.title}
+              balls={replay.balls}
+              onClose={() => setReplay(null)}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {searchOpen && (
+          <Suspense key="search-modal" fallback={null}>
+            <SearchCommandModal
+              open={searchOpen}
+              balls={live.balls}
+              history={historyQuery.data?.history ?? []}
+              onClose={() => setSearchOpen(false)}
+              onSelectPlayer={setSelectedPlayer}
+              onOpenSeq={handleOpenSeq}
+              onNavigate={navigate}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
     </div>
     </MotionConfig>
   );

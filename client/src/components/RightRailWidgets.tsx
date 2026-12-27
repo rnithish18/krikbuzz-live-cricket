@@ -1,3 +1,4 @@
+import { motion } from "framer-motion";
 import { ArrowRight, Activity, Flame, MessageSquare, Target, Trophy } from "lucide-react";
 import {
   TEAM_A_PLAYERS,
@@ -8,7 +9,9 @@ import {
   type MatchSummary,
 } from "@krikbuzz/shared";
 import type { AnalyticsApiResponse } from "../api/client";
+import { BROADCAST_EASE, SNAPPY_SPRING } from "../motion/motionTokens";
 import { FanAvatar } from "./DesignPrimitives";
+import { RollingNumber } from "./MotionPrimitives";
 
 export function SquadPreviewCard({
   match,
@@ -184,13 +187,13 @@ export function FanPulseRingCard({
           Fan Pulse
         </span>
         <span className="inline-flex items-center gap-1 text-[10px] font-bold tabular-nums text-[#C5F45B]">
-          <span className="h-1.5 w-1.5 rounded-full bg-[#C5F45B]" aria-hidden="true" />
-          {fanCount} Live
+          <span className="kb-live-dot h-1.5 w-1.5 rounded-full bg-[#C5F45B]" aria-hidden="true" />
+          <RollingNumber value={fanCount} durationMs={320} /> Live
         </span>
       </div>
 
       <div className="flex items-center gap-4">
-        {/* Radial SVG ring */}
+        {/* Radial SVG ring with animated sweep */}
         <div className="relative h-20 w-20 shrink-0">
           <svg viewBox="0 0 80 80" className="h-full w-full -rotate-90" aria-hidden="true">
             <circle
@@ -201,7 +204,7 @@ export function FanPulseRingCard({
               stroke="#1D252E"
               strokeWidth="7"
             />
-            <circle
+            <motion.circle
               cx="40"
               cy="40"
               r={radius}
@@ -210,13 +213,14 @@ export function FanPulseRingCard({
               strokeWidth="7"
               strokeLinecap="round"
               strokeDasharray={circ}
-              strokeDashoffset={dashOffset}
-              className="transition-all duration-500"
+              initial={{ strokeDashoffset: circ }}
+              animate={{ strokeDashoffset: dashOffset }}
+              transition={{ duration: 0.75, ease: BROADCAST_EASE }}
             />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center tabular-nums">
             <span className="font-display text-2xl leading-none font-extrabold text-[#F5F7FA]">
-              {totalSignals}
+              <RollingNumber value={totalSignals} durationMs={400} />
             </span>
             <span className="text-[8px] font-bold tracking-wider text-[#929BA7] uppercase">
               Signals
@@ -231,21 +235,27 @@ export function FanPulseRingCard({
               <Flame className="h-3 w-3 text-[#FF7438]" aria-hidden="true" />
               Reacted
             </span>
-            <strong className="text-[#F5F7FA]">{totalReactions}</strong>
+            <strong className="text-[#F5F7FA]">
+              <RollingNumber value={totalReactions} durationMs={320} />
+            </strong>
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[#929BA7]">
               <MessageSquare className="h-3 w-3 text-[#C5F45B]" aria-hidden="true" />
               Chat msgs
             </span>
-            <strong className="text-[#F5F7FA]">{chatCount}</strong>
+            <strong className="text-[#F5F7FA]">
+              <RollingNumber value={chatCount} durationMs={320} />
+            </strong>
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[#929BA7]">
               <Target className="h-3 w-3 text-[#C5F45B]" aria-hidden="true" />
               Predicted
             </span>
-            <strong className="text-[#F5F7FA]">{picks}</strong>
+            <strong className="text-[#F5F7FA]">
+              <RollingNumber value={picks} durationMs={320} />
+            </strong>
           </div>
         </div>
       </div>
@@ -274,14 +284,17 @@ export function PredictXChallengeCard({
           <p className="mt-0.5 text-[11px] text-[#929BA7]">
             Predict the next over! Exact bucket earns 10 pts. Free skill game.
           </p>
-          <button
+          <motion.button
             type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.96 }}
+            transition={SNAPPY_SPRING}
             onClick={onMakePrediction}
             className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#C5F45B] px-3 py-1.5 text-[11px] font-bold text-[#080A0D] transition-opacity hover:opacity-90"
           >
             Make Prediction
             <ArrowRight className="h-3 w-3" aria-hidden="true" />
-          </button>
+          </motion.button>
         </div>
       </div>
     </div>

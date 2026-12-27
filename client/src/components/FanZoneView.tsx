@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   MessageSquare,
   Flame,
@@ -17,7 +18,9 @@ import {
 import { REACTION_CODES, type PublicUser, type ReactionCode } from "@krikbuzz/shared";
 import { api, ApiError, type ChatMessageItem, type PollItem } from "../api/client";
 import type { TypingUser } from "../hooks/useLiveMatch";
+import { BROADCAST_EASE, SNAPPY_SPRING } from "../motion/motionTokens";
 import { FanAvatar, SectionHeader, XPProgressBar } from "./DesignPrimitives";
+import { RollingNumber, TypingDots } from "./MotionPrimitives";
 
 export function FanZoneView({
   matchId,
@@ -55,6 +58,8 @@ export function FanZoneView({
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [mutedIds, setMutedIds] = useState<Set<string>>(new Set());
   const [reactBusy, setReactBusy] = useState(false);
+  const [poppedReaction, setPoppedReaction] = useState<{ code: ReactionCode; seq: number } | null>(null);
+  const reactSeqRef = useRef<number>(0);
 
   const [newGroupName, setNewGroupName] = useState("");
   const [inviteInput, setInviteInput] = useState("");
@@ -118,6 +123,11 @@ export function FanZoneView({
     try {
       const res = await api.sendReaction(matchId, code, token);
       onReactionUpdated(res.counts);
+      const seq = ++reactSeqRef.current;
+      setPoppedReaction({ code, seq });
+      window.setTimeout(() => {
+        setPoppedReaction((prev) => (prev?.seq === seq ? null : prev));
+      }, 650);
     } catch (err) {
       if (err instanceof ApiError) {
         setNotice({ kind: "err", text: err.message });
@@ -194,8 +204,9 @@ export function FanZoneView({
         title="FanZone"
         right={
           <span className="inline-flex items-center gap-1.5 border border-[#2A323B] bg-[#171C22] px-2.5 py-1 text-xs font-semibold tabular-nums text-[#C5F45B]">
+            <span className="kb-live-dot h-1.5 w-1.5 rounded-full bg-[#C5F45B]" aria-hidden="true" />
             <Users className="h-3.5 w-3.5" aria-hidden="true" />
-            {fanCount} live
+            <RollingNumber value={fanCount} durationMs={320} /> live
           </span>
         }
       />
@@ -238,20 +249,46 @@ export function FanZoneView({
           <span className="text-[10px] text-[#65707D]">Rate-limited</span>
         </div>
         <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
-          {REACTION_CODES.map((code) => (
-            <button
-              key={code}
-              type="button"
-              disabled={reactBusy}
-              onClick={() => void triggerReaction(code)}
-              className="flex flex-col items-center justify-center border border-[#2A323B] bg-[#11151A] px-1.5 py-2 text-[10px] font-bold tracking-wider text-[#F5F7FA] uppercase transition-colors hover:border-[#C5F45B] hover:text-[#C5F45B] disabled:opacity-60"
-            >
-              <span>{code}</span>
-              <span className="mt-0.5 font-display text-sm tabular-nums text-[#C5F45B]">
-                {reactions[code] ?? 0}
-              </span>
-            </button>
-          ))}
+          {REACTION_CODES.map((code) => {
+            const isPopped = poppedReaction?.code === code;
+            return (
+              <motion.button
+                key={code}
+                type="button"
+                disabled={reactBusy}
+                whileTap={{ scale: 0.9 }}
+                whileHover={{ y: -1 }}
+                animate={isPopped ? { scale: [1, 1.12, 1] } : { scale: 1 }}
+                transition={SNAPPY_SPRING}
+                onClick={() => void triggerReaction(code)}
+                className={`relative flex flex-col items-center justify-center border bg-[#11151A] px-1.5 py-2 text-[10px] font-bold tracking-wider uppercase transition-colors hover:border-[#C5F45B] hover:text-[#C5F45B] disabled:opacity-60 ${
+                  isPopped
+                    ? "border-[#C5F45B] text-[#C5F45B]"
+                    : "border-[#2A323B] text-[#F5F7FA]"
+                }`}
+              >
+                <AnimatePresence>
+                  {isPopped && (
+                    <motion.span
+                      key={poppedReaction.seq}
+                      initial={{ opacity: 1, y: 0, scale: 0.85 }}
+                      animate={{ opacity: 0, y: -18, scale: 1.05 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.55, ease: BROADCAST_EASE }}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-1 right-1 font-display text-xs font-extrabold text-[#C5F45B]"
+                    >
+                      +1
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+                <span>{code}</span>
+                <span className="mt-0.5 font-display text-sm tabular-nums text-[#C5F45B]">
+                  <RollingNumber value={reactions[code] ?? 0} durationMs={300} />
+                </span>
+              </motion.button>
+            );
+          })}
         </div>
       </div>
 
@@ -293,9 +330,12 @@ export function FanZoneView({
               visible.map((msg) => {
                 const parent = msg.replyToId ? msgById.get(msg.replyToId) : null;
                 return (
-                  <div
+                  <motion.div
                     key={msg.id}
-                    className={`border px-2.5 py-2 text-xs ${
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.18, ease: BROADCAST_EASE }}
+                    className={`border px-2.5 py-2 text-xs transition-colors hover:border-[#3d4b5c] ${
                       msg.userId === user?.id
                         ? "border-[#C5F45B]/40 bg-[#11151A]"
                         : "border-[#2A323B] bg-[#090B0E]"
@@ -368,7 +408,7 @@ export function FanZoneView({
                       </p>
                     )}
                     <p className="break-words text-[#F5F7FA]">{msg.text}</p>
-                  </div>
+                  </motion.div>
                 );
               })
             )}
@@ -396,15 +436,25 @@ export function FanZoneView({
             </div>
           )}
 
-          {activeTypers.length > 0 && (
-            <p
-              aria-live="polite"
-              className="border-t border-[#2A323B] bg-[#11151A] px-3 py-1 text-[10px] font-medium text-[#C5F45B]"
-            >
-              {activeTypers.map((t) => t.userName).join(", ")}{" "}
-              {activeTypers.length === 1 ? "is" : "are"} typing...
-            </p>
-          )}
+          <AnimatePresence>
+            {activeTypers.length > 0 && (
+              <motion.p
+                key="typing-bar"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 4 }}
+                transition={{ duration: 0.16 }}
+                aria-live="polite"
+                className="flex items-center gap-1.5 border-t border-[#2A323B] bg-[#11151A] px-3 py-1 text-[10px] font-medium text-[#C5F45B]"
+              >
+                <TypingDots colorClass="bg-[#C5F45B]" />
+                <span>
+                  {activeTypers.map((t) => t.userName).join(", ")}{" "}
+                  {activeTypers.length === 1 ? "is" : "are"} typing
+                </span>
+              </motion.p>
+            )}
+          </AnimatePresence>
 
           {user && token ? (
             <form onSubmit={sendChat} className="flex items-center gap-2 border-t border-[#2A323B] bg-[#11151A] p-2">
@@ -480,10 +530,12 @@ export function FanZoneView({
                                 : "border-[#2A323B] bg-[#11151A] hover:border-[#C5F45B]/60"
                             } disabled:cursor-default`}
                           >
-                            <span
+                            <motion.span
                               aria-hidden="true"
-                              className={`absolute inset-y-0 left-0 ${picked ? "bg-[#C5F45B]/20" : "bg-[#202730]"}`}
-                              style={{ width: `${poll.myVote !== null ? pct : 0}%` }}
+                              initial={{ scaleX: 0 }}
+                              animate={{ scaleX: poll.myVote !== null ? pct / 100 : 0 }}
+                              transition={{ duration: 0.36, ease: BROADCAST_EASE }}
+                              className={`absolute inset-0 origin-left ${picked ? "bg-[#C5F45B]/20" : "bg-[#202730]"}`}
                             />
                             <span className="relative flex items-center justify-between gap-2">
                               <span className="font-medium text-[#F5F7FA]">{opt}</span>

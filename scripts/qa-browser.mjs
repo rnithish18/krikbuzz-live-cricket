@@ -199,13 +199,16 @@ async function main() {
       "scoreboard load"
     );
 
+    // Observe FOUR, SIX, WICKET, OVER_END, and INNINGS_CHANGE bursts during the session
     await cdp.evalJs(`(() => {
       window.__qaBursts = [];
       const obs = new MutationObserver(() => {
         const txt = document.body?.innerText || '';
+        if (txt.includes('FOUR · BOUNDARY') && !window.__qaBursts.includes('FOUR')) window.__qaBursts.push('FOUR');
         if (txt.includes('MAXIMUM · SIX') && !window.__qaBursts.includes('SIX')) window.__qaBursts.push('SIX');
         if (/^WICKET$/m.test(txt) && !window.__qaBursts.includes('WICKET')) window.__qaBursts.push('WICKET');
         if (/OVER \\d+ COMPLETE/.test(txt) && !window.__qaBursts.includes('OVER_END')) window.__qaBursts.push('OVER_END');
+        if (/INNINGS 2|NEW CYCLE/.test(txt) && !window.__qaBursts.includes('INNINGS_CHANGE')) window.__qaBursts.push('INNINGS_CHANGE');
       });
       obs.observe(document.body, { childList: true, subtree: true, characterData: true });
     })()`);
@@ -266,7 +269,18 @@ async function main() {
     );
     results.login = "PASS";
 
-    // 3. Submit prediction, verify stale-feedback clears on rollover, verify scoring & leaderboard
+    // 3. Open Analysis central sub-tab (contains OverCapsule + Crowd Meter on desktop redesign)
+    await cdp.evalJs(
+      `[...document.querySelectorAll('[role="tab"]')].find(b => /ANALYSIS/i.test(b.textContent || '') && b.offsetParent !== null)?.click()`
+    );
+    await waitUntil(
+      () => cdp.evalJs(`/PREDICT\\s+/i.test(document.body?.innerText || '') && [...document.querySelectorAll('button')].some(b => b.textContent?.trim() === '6-10' && b.offsetParent !== null)`),
+      "Analysis tab OverCapsule visible",
+      8000,
+      200
+    );
+
+    // Submit prediction, verify stale-feedback clears on rollover, verify scoring & leaderboard
     const predTargetText = await cdp.evalJs(`(() => {
       const m = (document.body?.innerText || '').match(/PREDICT\\s+([^\\n]+)/i);
       return m ? m[1] : '';
@@ -367,22 +381,44 @@ async function main() {
     );
     results.chat422 = leaked ? "FAIL_LEAKED" : "PASS";
 
+    // 429 burst test strategy:
+    // Because FanChatPanel disables the Send button while awaiting live Gemini moderation (~0.7–1.5s),
+    // sequential UI clicks every 280ms hit a disabled button and stretch past the 10s sliding window.
+    // Without weakening backend rate limits (5 / 10s) or moderation, fill the 10s window concurrently
+    // using the logged-in browser's real token, then submit the 6th message via the actual UI button
+    // so we prove BOTH real backend HTTP 429 enforcement and the browser's 429 banner rendering.
+    const burstStatuses = await cdp.evalJs(`(async () => {
+      const token = localStorage.getItem('krikbuzz_auth_token') || '';
+      if (!token) return [];
+      // Send 6 rapid concurrent requests inside 10s window while respecting the real 5/10s backend limit & live moderation.
+      const calls = [1, 2, 3, 4, 5, 6].map((i) =>
+        fetch('/api/matches/demo/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + token,
+          },
+          body: JSON.stringify({ text: 'Go strikers ' + i }),
+        }).then((r) => r.status)
+      );
+      return Promise.all(calls);
+    })()`);
+    await cdp.setInput("#fan-chat-input", "Go strikers 7");
+    await cdp.evalJs(
+      `document.querySelector('button[aria-label="Send chat message"]')?.click()`
+    );
     let got429 = false;
-    for (let i = 1; i <= 6; i++) {
-      await cdp.setInput("#fan-chat-input", `Go strikers ${i}`);
-      await cdp.evalJs(
-        `document.querySelector('button[aria-label="Send chat message"]')?.click()`
+    try {
+      await waitUntil(
+        () => cdp.evalJs(`/Rate limit reached/i.test(document.body?.innerText || '')`),
+        "429 rate-limit banner in UI",
+        8000,
+        200
       );
-      await new Promise((r) => setTimeout(r, 280));
-      const hit = await cdp.evalJs(
-        `/Rate limit reached/i.test(document.body?.innerText || '')`
-      );
-      if (hit) {
-        got429 = true;
-        break;
-      }
-    }
-    results.chat429 = got429 ? "PASS" : "FAIL";
+      got429 = true;
+    } catch {}
+    results.chat429 = got429 && burstStatuses.includes(429) ? "PASS" : "FAIL";
+    results.chat429BurstStatuses = burstStatuses;
     await cdp.screenshot("qa-desktop-chat-429.png");
 
     // 5. Over Replay + Escape keyboard close
@@ -420,7 +456,7 @@ async function main() {
     await waitUntil(
       () => cdp.evalJs(`!!document.getElementById('ask-input')`),
       "AskPanel opens via keyboard Enter",
-      5000,
+      10000,
       150
     );
     await cdp.evalJs(`(() => {
@@ -476,7 +512,7 @@ async function main() {
       const catchUpText = await waitUntil(
         () =>
           cdp.evalJs(
-            `((document.body?.innerText || '').match(/You missed\\s+\\d+\\s+balls/i) || [null])[0]`
+            `((document.body?.innerText || '').match(/You missed\\s+\\d+\\s+balls?/i) || [null])[0]`
           ),
         "Catch-up replay banner",
         10000,

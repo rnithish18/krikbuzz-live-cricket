@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BallRecord, BallWsEvent, WsEvent } from "@krikbuzz/shared";
+import { ballTotalRuns, type BallRecord, type BallWsEvent, type WsEvent } from "@krikbuzz/shared";
 import type { ChatMessageItem } from "../api/client";
+import { MOTION_DURATION_MS } from "../motion/motionTokens";
 
 export type WsStatus = "connecting" | "live" | "reconnecting" | "offline";
 
 export interface BurstEvent {
   id: number;
-  kind: "WICKET" | "SIX" | "OVER_END";
+  kind: "WICKET" | "SIX" | "FOUR" | "OVER_END" | "INNINGS_CHANGE";
   headline: string;
   subline: string;
   seq: number;
+  holdMs: number;
+  overRuns?: number;
+  overWickets?: number;
+  innings?: number;
 }
 
 export interface UseLiveMatchOptions {
@@ -36,6 +41,7 @@ export interface UseLiveMatchState {
   fanCount: number;
   status: WsStatus;
   lastSeq: number;
+  lastLiveSeq: number | null;
   lastUpdatedAt: string | null;
   missedCount: number;
   catchUpQueue: BallRecord[];
@@ -78,6 +84,7 @@ export function useLiveMatch({
   const [missedQueue, setMissedQueue] = useState<BallRecord[]>([]);
   const [typingUsers, setTypingUsers] = useState<TypingUser[]>([]);
   const [burst, setBurst] = useState<BurstEvent | null>(null);
+  const [lastLiveSeq, setLastLiveSeq] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState<{
     politeness: "polite" | "assertive";
     text: string;
@@ -85,6 +92,8 @@ export function useLiveMatch({
   } | null>(null);
 
   const bySeqRef = useRef<Map<number, BallRecord>>(new Map());
+  const celebratedSeqsRef = useRef<Set<number>>(new Set());
+  const lastInningsKeyRef = useRef<string | null>(null);
   const lastSeqRef = useRef<number>(0);
   const hasConnectedOnceRef = useRef<boolean>(false);
   const reconnectingRef = useRef<boolean>(false);
@@ -127,7 +136,14 @@ export function useLiveMatch({
       const sorted = [...bySeqRef.current.values()].sort((a, b) => a.seq - b.seq);
       setBalls(sorted);
       const last = sorted[sorted.length - 1];
-      if (last) setLastUpdatedAt(last.timestamp);
+      if (last) {
+        setLastUpdatedAt(last.timestamp);
+        if (lastInningsKeyRef.current === null) {
+          lastInningsKeyRef.current = `${last.cycle}:${last.innings}`;
+        }
+      }
+      // Mark all initially hydrated deliveries as already seen so they never replay celebrations.
+      for (const b of sorted) celebratedSeqsRef.current.add(b.seq);
     }
   }, [initialBalls]);
 
@@ -145,7 +161,43 @@ export function useLiveMatch({
   }, []);
 
   const triggerFeedback = useCallback((ev: BallWsEvent) => {
+    // Strictly prevent duplicate celebrations if a WS event is ever repeated.
+    if (celebratedSeqsRef.current.has(ev.seq)) return;
+    celebratedSeqsRef.current.add(ev.seq);
+    if (celebratedSeqsRef.current.size > 600) {
+      const oldest = celebratedSeqsRef.current.values().next().value;
+      if (typeof oldest === "number") celebratedSeqsRef.current.delete(oldest);
+    }
+
     const nextId = ++burstIdRef.current;
+    const inningsKey = `${ev.cycle}:${ev.innings}`;
+    const prevKey = lastInningsKeyRef.current;
+    lastInningsKeyRef.current = inningsKey;
+
+    if (prevKey !== null && prevKey !== inningsKey) {
+      setBurst({
+        id: nextId,
+        kind: "INNINGS_CHANGE",
+        headline:
+          ev.innings === 2
+            ? "INNINGS 2 · CHASE ON"
+            : `NEW CYCLE · C${ev.cycle} INN ${ev.innings}`,
+        subline: `${ev.batter} walks out to face ${ev.bowler}`,
+        seq: ev.seq,
+        holdMs: MOTION_DURATION_MS.inningsBannerHold,
+        innings: ev.innings,
+      });
+      setAnnouncement({
+        politeness: "polite",
+        text:
+          ev.innings === 2
+            ? `Innings 2 underway. ${ev.batter} facing ${ev.bowler}.`
+            : `New match cycle ${ev.cycle}, innings ${ev.innings} underway.`,
+        seq: ev.seq,
+      });
+      return;
+    }
+
     if (ev.isWicket) {
       const how = (ev.dismissalType ?? "OUT").replace("_", " ");
       setBurst({
@@ -154,6 +206,7 @@ export function useLiveMatch({
         headline: "WICKET",
         subline: `${ev.batter} ${how} · ${ev.bowler} (${ev.over}.${ev.ballNumber})`,
         seq: ev.seq,
+        holdMs: MOTION_DURATION_MS.wicketBannerHold,
       });
       setAnnouncement({
         politeness: "assertive",
@@ -175,6 +228,7 @@ export function useLiveMatch({
         headline: "MAXIMUM · SIX",
         subline: `${ev.batter} off ${ev.bowler} (${ev.over}.${ev.ballNumber})`,
         seq: ev.seq,
+        holdMs: MOTION_DURATION_MS.sixBannerHold,
       });
       setAnnouncement({
         politeness: "polite",
@@ -190,22 +244,50 @@ export function useLiveMatch({
     }
 
     if (ev.batterRuns === 4) {
+      setBurst({
+        id: nextId,
+        kind: "FOUR",
+        headline: "FOUR · BOUNDARY",
+        subline: `${ev.batter} off ${ev.bowler} (${ev.over}.${ev.ballNumber})`,
+        seq: ev.seq,
+        holdMs: MOTION_DURATION_MS.fourBannerHold,
+      });
       setAnnouncement({
         politeness: "polite",
         text: `Four runs! ${ev.batter} off ${ev.bowler}.`,
         seq: ev.seq,
       });
-    } else if (ev.isLegal && ev.ballNumber === 6) {
+      return;
+    }
+
+    if (ev.isLegal && ev.ballNumber === 6) {
+      // Compute actual completed-over totals from persisted deliveries in memory.
+      let overRuns = 0;
+      let overWickets = 0;
+      for (const b of bySeqRef.current.values()) {
+        if (b.cycle === ev.cycle && b.innings === ev.innings && b.over === ev.over) {
+          overRuns += ballTotalRuns(b);
+          if (b.isWicket) overWickets += 1;
+        }
+      }
+      const isMaiden = overRuns === 0;
       setBurst({
         id: nextId,
         kind: "OVER_END",
-        headline: `OVER ${ev.over} COMPLETE`,
-        subline: `${ev.bowler} finishes over ${ev.over}`,
+        headline: isMaiden
+          ? `OVER ${ev.over} COMPLETE · MAIDEN`
+          : `OVER ${ev.over} COMPLETE`,
+        subline: `${overRuns} ${overRuns === 1 ? "run" : "runs"}${overWickets > 0 ? ` · ${overWickets}w` : ""} · ${ev.bowler}`,
         seq: ev.seq,
+        holdMs: MOTION_DURATION_MS.overBannerHold,
+        overRuns,
+        overWickets,
       });
       setAnnouncement({
         politeness: "polite",
-        text: `Over ${ev.over} complete.`,
+        text: isMaiden
+          ? `Maiden over! Over ${ev.over} complete with 0 runs.`
+          : `Over ${ev.over} complete: ${overRuns} runs${overWickets > 0 ? `, ${overWickets} wickets` : ""}.`,
         seq: ev.seq,
       });
     }
@@ -319,6 +401,8 @@ export function useLiveMatch({
           setLastUpdatedAt(record.timestamp);
 
           if (reconnectingRef.current) {
+            celebratedSeqsRef.current.add(record.seq);
+            lastInningsKeyRef.current = `${record.cycle}:${record.innings}`;
             missedBurstRef.current.push(record);
             if (burstFlushTimerRef.current !== null) {
               window.clearTimeout(burstFlushTimerRef.current);
@@ -328,6 +412,7 @@ export function useLiveMatch({
               flushMissedBanner();
             }, 450);
           } else {
+            setLastLiveSeq(record.seq);
             triggerFeedback(ev);
             onLiveEventRef.current?.(ev);
           }
@@ -503,6 +588,24 @@ export function useLiveMatch({
     return popped;
   }, []);
 
+  // Centrally expire active celebration banner keyed on burst.id so rapid deliveries never leak timers.
+  useEffect(() => {
+    if (!burst) return;
+    const t = window.setTimeout(() => {
+      setBurst((curr) => (curr && curr.id === burst.id ? null : curr));
+    }, burst.holdMs);
+    return () => window.clearTimeout(t);
+  }, [burst]);
+
+  // Clear lastLiveSeq highlight pulse cleanly after brief emphasis.
+  useEffect(() => {
+    if (lastLiveSeq === null) return;
+    const t = window.setTimeout(() => {
+      setLastLiveSeq((curr) => (curr === lastLiveSeq ? null : curr));
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [lastLiveSeq]);
+
   const clearBurst = useCallback(() => {
     setBurst(null);
   }, []);
@@ -512,6 +615,7 @@ export function useLiveMatch({
     fanCount,
     status,
     lastSeq: lastSeqRef.current,
+    lastLiveSeq,
     lastUpdatedAt,
     missedCount: missedQueue.length,
     catchUpQueue: missedQueue,

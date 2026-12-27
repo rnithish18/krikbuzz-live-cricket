@@ -214,7 +214,7 @@ export function OfflineVaultBanner({ updatedAt }: { updatedAt: string | null }) 
 export function PanelSkeleton({ height = "h-40" }: { height?: string }) {
   return (
     <div
-      className={`${height} animate-pulse rounded-xl border border-[#29333E] bg-[#151B22]`}
+      className={`${height} kb-skeleton rounded-xl border border-[#29333E] bg-[#151B22]`}
       aria-hidden="true"
     />
   );

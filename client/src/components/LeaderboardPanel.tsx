@@ -1,6 +1,9 @@
+import { motion } from "framer-motion";
 import { Trophy } from "lucide-react";
 import type { PublicUser } from "@krikbuzz/shared";
 import type { LeaderboardEntry } from "../api/client";
+import { BROADCAST_EASE } from "../motion/motionTokens";
+import { RollingNumber } from "./MotionPrimitives";
 
 interface LeaderboardPanelProps {
   entries: LeaderboardEntry[];
@@ -43,8 +46,10 @@ export function LeaderboardPanel({
             const isTop3 = entry.rank <= 3;
             const isMe = user?.id === entry.userId;
             return (
-              <div
+              <motion.div
                 key={entry.userId}
+                layout
+                transition={{ duration: 0.24, ease: BROADCAST_EASE }}
                 className={`flex items-center gap-3 px-3 py-2.5 text-xs ${
                   isMe
                     ? "bg-[#C5F45B]/10"
@@ -90,13 +95,13 @@ export function LeaderboardPanel({
 
                 <div className="text-right tabular-nums">
                   <span className="font-display text-xl font-bold text-[#C5F45B]">
-                    {entry.totalPoints}
+                    <RollingNumber value={entry.totalPoints} durationMs={380} />
                   </span>
                   <span className="block text-[9px] tracking-wider text-[#929BA7] uppercase">
                     pts
                   </span>
                 </div>
-              </div>
+              </motion.div>
             );
           })}
         </div>

@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { Send, ShieldAlert, Users, Clock } from "lucide-react";
 import type { PublicUser } from "@krikbuzz/shared";
 import { api, ApiError, type ChatMessageItem } from "../api/client";
+import { BROADCAST_EASE } from "../motion/motionTokens";
+import { RollingNumber } from "./MotionPrimitives";
 
 interface FanChatPanelProps {
   matchId: string;
@@ -86,8 +89,9 @@ export function FanChatPanel({
           Fan Zone
         </span>
         <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-[#929BA7]">
+          <span className="kb-live-dot h-1.5 w-1.5 rounded-full bg-[#C5F45B]" aria-hidden="true" />
           <Users className="h-3.5 w-3.5 text-[#C5F45B]" aria-hidden="true" />
-          {fanCount} live
+          <RollingNumber value={fanCount} durationMs={320} /> live
         </span>
       </div>
 
@@ -100,9 +104,12 @@ export function FanChatPanel({
           messages.map((m) => {
             const mine = user?.id === m.userId;
             return (
-              <div
+              <motion.div
                 key={m.id}
-                className={`border px-2.5 py-1.5 text-xs ${
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16, ease: BROADCAST_EASE }}
+                className={`border px-2.5 py-1.5 text-xs transition-colors hover:border-[#3d4b5c] ${
                   mine
                     ? "border-[#C5F45B]/40 bg-[#C5F45B]/5"
                     : "border-[#272E37] bg-[#11151A]"
@@ -121,7 +128,7 @@ export function FanChatPanel({
                   </span>
                 </div>
                 <p className="break-words text-[#F5F7FA]">{m.text}</p>
-              </div>
+              </motion.div>
             );
           })
         )}

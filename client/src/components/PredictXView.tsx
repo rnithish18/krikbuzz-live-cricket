@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { Award, CheckCircle2, Target, Trophy, Zap } from "lucide-react";
 import type { BallRecord, MatchScorecard, MatchSummary, PublicUser } from "@krikbuzz/shared";
 import { api, ApiError, type LeaderboardEntry } from "../api/client";
+import { SNAPPY_SPRING } from "../motion/motionTokens";
 import { SectionHeader, XPProgressBar } from "./DesignPrimitives";
 import { LeaderboardPanel } from "./LeaderboardPanel";
+import { AchievementBurstOverlay, RollingNumber } from "./MotionPrimitives";
 import { OverCapsule } from "./OverCapsule";
 
 export function PredictXView({
@@ -30,6 +32,16 @@ export function PredictXView({
   const queryClient = useQueryClient();
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
   const [boardTab, setBoardTab] = useState<"match" | "global">("match");
+  const [celebration, setCelebration] = useState<{
+    id: number;
+    kind: "achievement" | "xp";
+    title: string;
+    subtitle: string;
+    xp?: number;
+  } | null>(null);
+  const seenUnlockedRef = useRef<Set<string> | null>(null);
+  const seenScoredRef = useRef<Set<string> | null>(null);
+  const celIdRef = useRef<number>(0);
 
   const globalQuery = useQuery({
     queryKey: ["leaderboard-global"],
@@ -60,6 +72,13 @@ export function PredictXView({
     try {
       const res = await api.claimChallenge(match.id, challengeId, token);
       setClaimMsg(`Claimed +${res.xpAwarded} XP.`);
+      setCelebration({
+        id: ++celIdRef.current,
+        kind: "xp",
+        title: "Daily Challenge Complete",
+        subtitle: "Server-verified XP added to your Season Pass.",
+        xp: res.xpAwarded,
+      });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["challenges", match.id, user.id] }),
         queryClient.invalidateQueries({ queryKey: ["profile", user.id] }),
@@ -71,8 +90,51 @@ export function PredictXView({
 
   const profile = profileQuery.data?.profile;
 
+  // Trigger real achievement unlock celebration only when a NEW achievement unlocks after initial fetch.
+  useEffect(() => {
+    const list = profile?.achievements;
+    if (!list) return;
+    const unlockedNow = list.filter((a) => a.unlocked);
+    if (seenUnlockedRef.current === null) {
+      seenUnlockedRef.current = new Set(unlockedNow.map((a) => a.id));
+      return;
+    }
+    const fresh = unlockedNow.find((a) => !seenUnlockedRef.current!.has(a.id));
+    for (const a of unlockedNow) seenUnlockedRef.current.add(a.id);
+    if (fresh) {
+      setCelebration({
+        id: ++celIdRef.current,
+        kind: "achievement",
+        title: fresh.title,
+        subtitle: fresh.description,
+      });
+    }
+  }, [profile?.achievements]);
+
+  // Trigger prediction result reveal only when an existing prediction transitions to SCORED after mount.
+  useEffect(() => {
+    const preds = myPredsQuery.data?.predictions;
+    if (!preds) return;
+    const scoredNow = preds.filter((p) => p.status === "SCORED");
+    if (seenScoredRef.current === null) {
+      seenScoredRef.current = new Set(scoredNow.map((p) => p.id));
+      return;
+    }
+    const fresh = scoredNow.find((p) => !seenScoredRef.current!.has(p.id));
+    for (const p of scoredNow) seenScoredRef.current.add(p.id);
+    if (fresh && (fresh.points ?? 0) > 0) {
+      setCelebration({
+        id: ++celIdRef.current,
+        kind: "xp",
+        title: fresh.points === 10 ? "Exact Over Call!" : "Adjacent Over Call!",
+        subtitle: `Inn ${fresh.innings} Ov ${fresh.over}: picked ${fresh.bucket}, actual ${fresh.actualRuns} (+${fresh.points} pts).`,
+      });
+    }
+  }, [myPredsQuery.data?.predictions]);
+
   return (
     <div className="space-y-5">
+      <AchievementBurstOverlay celebration={celebration} onClose={() => setCelebration(null)} />
       <SectionHeader
         eyebrow="Free Skill Arena · Zero Real-Money Betting"
         title="PredictX & Progression"
@@ -80,21 +142,30 @@ export function PredictXView({
 
       {profile && (
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 tabular-nums">
-          {[
-            { label: "Total Points", val: profile.stats.totalPoints, tone: "text-[#C5F45B]" },
-            { label: "Accuracy", val: `${profile.stats.accuracyPct}%`, tone: "text-[#F5F7FA]" },
-            { label: "Exact / Scored", val: `${profile.stats.exactPredictions}/${profile.stats.scoredPredictions}`, tone: "text-[#F5F7FA]" },
-            { label: "Current / Best Streak", val: `${profile.currentStreak} / ${profile.bestStreak}`, tone: "text-[#FF7438]" },
-          ].map((stat) => (
-            <div key={stat.label} className="border border-[#2A323B] bg-[#171C22] p-3">
-              <span className="text-[10px] tracking-wider text-[#929BA7] uppercase">
-                {stat.label}
-              </span>
-              <div className={`mt-0.5 font-display text-2xl font-extrabold ${stat.tone}`}>
-                {stat.val}
-              </div>
+          <div className="border border-[#2A323B] bg-[#171C22] p-3">
+            <span className="text-[10px] tracking-wider text-[#929BA7] uppercase">Total Points</span>
+            <div className="mt-0.5 font-display text-2xl font-extrabold text-[#C5F45B]">
+              <RollingNumber value={profile.stats.totalPoints} durationMs={450} />
             </div>
-          ))}
+          </div>
+          <div className="border border-[#2A323B] bg-[#171C22] p-3">
+            <span className="text-[10px] tracking-wider text-[#929BA7] uppercase">Accuracy</span>
+            <div className="mt-0.5 font-display text-2xl font-extrabold text-[#F5F7FA]">
+              <RollingNumber value={profile.stats.accuracyPct} suffix="%" durationMs={420} />
+            </div>
+          </div>
+          <div className="border border-[#2A323B] bg-[#171C22] p-3">
+            <span className="text-[10px] tracking-wider text-[#929BA7] uppercase">Exact / Scored</span>
+            <div className="mt-0.5 font-display text-2xl font-extrabold text-[#F5F7FA]">
+              {profile.stats.exactPredictions}/{profile.stats.scoredPredictions}
+            </div>
+          </div>
+          <div className="border border-[#2A323B] bg-[#171C22] p-3">
+            <span className="text-[10px] tracking-wider text-[#929BA7] uppercase">Current / Best Streak</span>
+            <div className="mt-0.5 font-display text-2xl font-extrabold text-[#FF7438]">
+              <RollingNumber value={profile.currentStreak} durationMs={320} /> / {profile.bestStreak}
+            </div>
+          </div>
         </div>
       )}
 
@@ -200,13 +271,15 @@ export function PredictXView({
                           Claimed
                         </span>
                       ) : c.completed ? (
-                        <button
+                        <motion.button
                           type="button"
+                          whileTap={{ scale: 0.94 }}
+                          transition={SNAPPY_SPRING}
                           onClick={() => void handleClaim(c.id)}
                           className="border border-[#C5F45B] bg-[#C5F45B] px-2 py-0.5 text-[10px] font-bold text-[#090B0E] uppercase"
                         >
                           Claim XP
-                        </button>
+                        </motion.button>
                       ) : (
                         <span className="text-[10px] text-[#65707D] uppercase">In progress</span>
                       )}
@@ -282,25 +355,36 @@ export function PredictXView({
                   role="tab"
                   aria-selected={boardTab === t}
                   onClick={() => setBoardTab(t)}
-                  className={`border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                  className={`relative border px-2 py-0.5 text-[10px] font-bold uppercase ${
                     boardTab === t
-                      ? "border-[#C5F45B] bg-[#C5F45B]/15 text-[#C5F45B]"
+                      ? "border-[#C5F45B] text-[#C5F45B]"
                       : "border-[#2A323B] bg-[#171C22] text-[#929BA7]"
                   }`}
                 >
-                  {t}
+                  {boardTab === t && (
+                    <motion.span
+                      layoutId="predictx-board-pill"
+                      transition={SNAPPY_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-[#C5F45B]/15"
+                    />
+                  )}
+                  <span className="relative">{t}</span>
                 </button>
               ))}
             </div>
           </div>
+          <AnimatePresence mode="wait">
           {boardTab === "match" ? (
+            <motion.div key="board-match" initial={{ opacity: 0.7, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
             <LeaderboardPanel
               entries={leaderboard}
               loading={leaderboardLoading}
               user={user}
             />
+            </motion.div>
           ) : (
-            <div className="divide-y divide-[#2A323B] border border-[#2A323B] bg-[#171C22] text-xs tabular-nums">
+            <motion.div key="board-global" initial={{ opacity: 0.7, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }} className="divide-y divide-[#2A323B] border border-[#2A323B] bg-[#171C22] text-xs tabular-nums">
               {globalQuery.isLoading ? (
                 <p className="p-4 text-center text-[#929BA7]">Loading global rankings...</p>
               ) : (globalQuery.data?.leaderboard ?? []).length === 0 ? (
@@ -324,8 +408,9 @@ export function PredictXView({
                   </div>
                 ))
               )}
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
       </div>
     </div>

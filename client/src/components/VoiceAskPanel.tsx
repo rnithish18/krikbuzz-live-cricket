@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Sparkles,
   Mic,
@@ -9,6 +10,7 @@ import {
   ArrowUpRight,
   Send,
   AlertCircle,
+  ChevronDown,
 } from "lucide-react";
 import type { WhatIfResult } from "@krikbuzz/shared";
 import {
@@ -17,6 +19,8 @@ import {
   type StrategyApiResponse,
   type SummaryItem,
 } from "../api/client";
+import { BROADCAST_EASE, SNAPPY_SPRING } from "../motion/motionTokens";
+import { RollingNumber, TypingDots } from "./MotionPrimitives";
 import { SummaryCard } from "./SummaryCard";
 
 interface SpeechRecLike {
@@ -79,6 +83,16 @@ export function CricketIQStudio({
   const [addedWickets, setAddedWickets] = useState(1);
   const [whatIfResult, setWhatIfResult] = useState<WhatIfResult | null>(null);
   const [whatIfBusy, setWhatIfBusy] = useState(false);
+  const [expandedReceipts, setExpandedReceipts] = useState<Set<number>>(new Set());
+
+  const toggleReceiptMeta = (id: number) => {
+    setExpandedReceipts((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const submitQuestion = async (q: string) => {
     const trimmed = q.trim();
@@ -183,14 +197,22 @@ export function CricketIQStudio({
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`inline-flex items-center gap-1 border px-2 py-1 text-[10px] font-bold tracking-wider uppercase ${
+                className={`relative inline-flex items-center gap-1 border px-2 py-1 text-[10px] font-bold tracking-wider uppercase transition-colors ${
                   tab === id
-                    ? "border-[#C5F45B] bg-[#C5F45B] text-[#090B0E]"
+                    ? "border-[#C5F45B] text-[#090B0E]"
                     : "border-[#2A323B] bg-[#171C22] text-[#929BA7] hover:text-[#F5F7FA]"
                 }`}
               >
-                <Icon className="h-3 w-3" aria-hidden="true" />
-                {label}
+                {tab === id && (
+                  <motion.span
+                    layoutId={compact ? "ciq-tab-compact" : "ciq-tab-full"}
+                    transition={SNAPPY_SPRING}
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-[#C5F45B]"
+                  />
+                )}
+                <Icon className="relative h-3 w-3" aria-hidden="true" />
+                <span className="relative">{label}</span>
               </button>
             ))}
           </div>
@@ -224,7 +246,13 @@ export function CricketIQStudio({
                 history.map((item) => {
                   const isRefusal = item.response?.source === "refusal";
                   return (
-                    <div key={item.id} className="space-y-1.5">
+                    <motion.div
+                      key={item.id}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.2, ease: BROADCAST_EASE }}
+                      className="space-y-1.5"
+                    >
                       <div className="ml-6 border border-[#2A323B] bg-[#11151A] px-2.5 py-1.5 text-xs text-[#F5F7FA]">
                         {item.question}
                       </div>
@@ -236,7 +264,10 @@ export function CricketIQStudio({
                         }`}
                       >
                         {!item.response && !item.error && (
-                          <span className="text-[#929BA7]">Checking stored balls...</span>
+                          <span className="inline-flex items-center gap-2 text-[#929BA7]">
+                            <TypingDots colorClass="bg-[#C5F45B]" />
+                            Checking stored balls
+                          </span>
                         )}
                         {item.error && (
                           <span className="inline-flex items-center gap-1.5 text-[#FF7438]">
@@ -252,27 +283,58 @@ export function CricketIQStudio({
                                 : item.response.answer}
                             </p>
                             {item.response.receipts.length > 0 && (
-                              <div className="mt-2 flex flex-wrap items-center gap-1">
-                                <span className="text-[10px] font-semibold tracking-wider text-[#929BA7] uppercase">
-                                  Receipts:
-                                </span>
-                                {item.response.receipts.slice(0, 8).map((seq) => (
+                              <div className="mt-2 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="text-[10px] font-semibold tracking-wider text-[#929BA7] uppercase">
+                                    Receipts:
+                                  </span>
+                                  {item.response.receipts.slice(0, 8).map((seq) => (
+                                    <button
+                                      key={seq}
+                                      type="button"
+                                      onClick={() => onOpenSeq(seq)}
+                                      className="inline-flex items-center gap-0.5 border border-[#C5F45B]/60 bg-[#C5F45B]/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#C5F45B] transition-colors hover:bg-[#C5F45B] hover:text-[#090B0E]"
+                                    >
+                                      #{seq}
+                                      <ArrowUpRight className="h-2.5 w-2.5" aria-hidden="true" />
+                                    </button>
+                                  ))}
                                   <button
-                                    key={seq}
                                     type="button"
-                                    onClick={() => onOpenSeq(seq)}
-                                    className="inline-flex items-center gap-0.5 border border-[#C5F45B]/60 bg-[#C5F45B]/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#C5F45B] hover:bg-[#C5F45B] hover:text-[#090B0E]"
+                                    onClick={() => toggleReceiptMeta(item.id)}
+                                    aria-expanded={expandedReceipts.has(item.id)}
+                                    className="ml-auto inline-flex items-center gap-0.5 text-[10px] text-[#929BA7] hover:text-[#F5F7FA]"
                                   >
-                                    #{seq}
-                                    <ArrowUpRight className="h-2.5 w-2.5" aria-hidden="true" />
+                                    Details
+                                    <ChevronDown
+                                      className={`h-3 w-3 transition-transform ${
+                                        expandedReceipts.has(item.id) ? "rotate-180" : ""
+                                      }`}
+                                      aria-hidden="true"
+                                    />
                                   </button>
-                                ))}
+                                </div>
+                                <AnimatePresence>
+                                  {expandedReceipts.has(item.id) && (
+                                    <motion.p
+                                      initial={{ opacity: 0, height: 0 }}
+                                      animate={{ opacity: 1, height: "auto" }}
+                                      exit={{ opacity: 0, height: 0 }}
+                                      transition={{ duration: 0.16 }}
+                                      className="overflow-hidden border-t border-[#2A323B] pt-1 text-[10px] tabular-nums text-[#929BA7]"
+                                    >
+                                      Verified from {item.response.receipts.length} stored ball
+                                      {item.response.receipts.length === 1 ? "" : "s"} · source:{" "}
+                                      {item.response.source}
+                                    </motion.p>
+                                  )}
+                                </AnimatePresence>
                               </div>
                             )}
                           </>
                         )}
                       </div>
-                    </div>
+                    </motion.div>
                   );
                 })
               )}
@@ -295,12 +357,18 @@ export function CricketIQStudio({
                 type="button"
                 onClick={handleVoice}
                 aria-label={listening ? "Listening" : "Ask by voice"}
-                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center border ${
+                className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center border transition-colors ${
                   listening
                     ? "border-[#FF7438] bg-[#FF7438] text-[#090B0E]"
                     : "border-[#2A323B] bg-[#171C22] text-[#929BA7] hover:border-[#C5F45B] hover:text-[#C5F45B]"
                 }`}
               >
+                {listening && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-0 animate-ping border border-[#FF7438] opacity-70"
+                  />
+                )}
                 {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
               </button>
               <button
@@ -452,29 +520,36 @@ export function CricketIQStudio({
             </button>
 
             {whatIfResult && (
-              <div className="border border-[#2A323B] bg-[#11151A] p-3 text-xs">
+              <motion.div
+                key={`${whatIfResult.projectedRuns}-${whatIfResult.projectedWickets}-${whatIfResult.winProbability.battingPct}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, ease: BROADCAST_EASE }}
+                className="border border-[#2A323B] bg-[#11151A] p-3 text-xs"
+              >
                 <p className="font-semibold text-[#F5F7FA]">{whatIfResult.summary}</p>
                 <div className="mt-2 grid grid-cols-3 gap-2 tabular-nums">
                   <div className="border border-[#2A323B] bg-[#090B0E] p-2">
                     <span className="text-[10px] text-[#65707D] uppercase">Proj Score</span>
                     <div className="font-display text-xl font-bold text-[#F5F7FA]">
-                      {whatIfResult.projectedRuns}/{whatIfResult.projectedWickets}
+                      <RollingNumber value={whatIfResult.projectedRuns} durationMs={380} />/
+                      {whatIfResult.projectedWickets}
                     </div>
                   </div>
                   <div className="border border-[#2A323B] bg-[#090B0E] p-2">
                     <span className="text-[10px] text-[#65707D] uppercase">Proj CRR</span>
                     <div className="font-display text-xl font-bold text-[#C5F45B]">
-                      {whatIfResult.projectedRunRate.toFixed(2)}
+                      <RollingNumber value={whatIfResult.projectedRunRate} decimals={2} durationMs={380} />
                     </div>
                   </div>
                   <div className="border border-[#2A323B] bg-[#090B0E] p-2">
                     <span className="text-[10px] text-[#65707D] uppercase">Win Est</span>
                     <div className="font-display text-xl font-bold text-[#F5F7FA]">
-                      {whatIfResult.winProbability.battingPct}%
+                      <RollingNumber value={whatIfResult.winProbability.battingPct} suffix="%" durationMs={380} />
                     </div>
                   </div>
                 </div>
-              </div>
+              </motion.div>
             )}
           </div>
         )}

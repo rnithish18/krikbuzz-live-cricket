@@ -1,6 +1,8 @@
 import { useEffect } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { X, Sparkles } from "lucide-react";
 import { ballTotalRuns, isBallLegal, type BallRecord } from "@krikbuzz/shared";
+import { modalOverlayVariants, modalPanelVariants } from "../motion/motionTokens";
 import { describeBallOutcome, getBallBadge } from "./ballFormat";
 
 interface BallDetailSheetProps {
@@ -18,19 +20,34 @@ export function BallDetailSheet({ ball, onClose }: BallDetailSheetProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [ball, onClose]);
 
-  if (!ball) return null;
-  const badge = getBallBadge(ball);
-  const total = ballTotalRuns(ball);
-  const legal = isBallLegal(ball.extraType);
+  const badge = ball ? getBallBadge(ball) : null;
+  const total = ball ? ballTotalRuns(ball) : 0;
+  const legal = ball ? isBallLegal(ball.extraType) : true;
 
   return (
-    <div
+    <AnimatePresence>
+    {ball && badge && (
+    <motion.div
+      key="ball-detail-overlay"
+      variants={modalOverlayVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Ball detail seq ${ball.seq}`}
     >
-      <div className="w-full max-w-md border border-[#272E37] bg-[#11151A]">
+      <motion.div
+        variants={modalPanelVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
+        className="w-full max-w-md border border-[#272E37] bg-[#11151A]"
+      >
         <div className="flex items-center justify-between border-b border-[#272E37] px-4 py-3">
           <div className="flex items-center gap-2">
             <span className="font-display text-lg font-bold tracking-wide text-[#F5F7FA] uppercase">
@@ -101,7 +118,9 @@ export function BallDetailSheet({ ball, onClose }: BallDetailSheetProps) {
             </p>
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
+    )}
+    </AnimatePresence>
   );
 }

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { Search, X, User, Activity, Clock } from "lucide-react";
 import { TEAM_A_PLAYERS, TEAM_B_PLAYERS, type BallRecord } from "@krikbuzz/shared";
 import type { HistoryCycleItem } from "../api/client";
+import { modalOverlayVariants, modalPanelVariants } from "../motion/motionTokens";
 import type { AppRoute } from "./HomeView";
 
 /**
@@ -79,7 +81,11 @@ export function SearchCommandModal({
   if (!open) return null;
 
   return (
-    <div
+    <motion.div
+      variants={modalOverlayVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/80 px-3 pt-16"
       role="dialog"
       aria-modal="true"
@@ -88,7 +94,13 @@ export function SearchCommandModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl border border-[#2A323B] bg-[#11151A]">
+      <motion.div
+        variants={modalPanelVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
+        className="w-full max-w-xl border border-[#2A323B] bg-[#11151A]"
+      >
         <div className="flex items-center gap-2 border-b border-[#2A323B] bg-[#171C22] px-3 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-[#C5F45B]" aria-hidden="true" />
           <input
@@ -196,7 +208,7 @@ export function SearchCommandModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

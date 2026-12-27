@@ -1,7 +1,10 @@
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Activity } from "lucide-react";
 import { ballTotalRuns, isBallLegal, type BallRecord } from "@krikbuzz/shared";
+import { BROADCAST_EASE } from "../motion/motionTokens";
 import { describeBallOutcome, getBallBadge } from "./ballFormat";
+import { RollingNumber } from "./MotionPrimitives";
 
 interface PulseLineProps {
   balls: readonly BallRecord[];
@@ -124,7 +127,9 @@ export function PulseLine({
     hoveredIdx !== null && points[hoveredIdx] ? points[hoveredIdx]! : null;
   const activeBadge = activePoint ? getBallBadge(activePoint.ball) : null;
   const lastIdx = points.length - 1;
+  const currentOverNum = recent[lastIdx]?.over ?? null;
   const dense = recent.length > 48;
+  const inningsKey = `${recent[0]?.cycle ?? 0}:${recent[0]?.innings ?? 0}:${windowMode}`;
 
   // Keep tooltip horizontally clamped inside container (percent coordinates).
   const tooltipLeftPct = activePoint
@@ -178,35 +183,42 @@ export function PulseLine({
         className="relative rounded-lg bg-[#10141A]"
         onMouseLeave={() => setHoveredIdx(null)}
       >
-        {activePoint && activeBadge && (
-          <div
-            role="tooltip"
-            className="pointer-events-none absolute -top-1.5 z-10 w-56 -translate-x-1/2 -translate-y-full border border-[#C5F45B]/70 bg-[#090B0E] px-2.5 py-2 text-[11px] shadow-lg"
-            style={{ left: `${tooltipLeftPct}%` }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#F5F7FA] tabular-nums">
-                <span
-                  className={`inline-flex h-5 min-w-[1.5rem] items-center justify-center border px-1 font-display text-xs leading-none ${activeBadge.cls}`}
-                >
-                  {activeBadge.code}
+        <AnimatePresence>
+          {activePoint && activeBadge && (
+            <motion.div
+              key={activePoint.ball.seq}
+              role="tooltip"
+              initial={{ opacity: 0, y: 4, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 2, scale: 0.98 }}
+              transition={{ duration: 0.14, ease: BROADCAST_EASE }}
+              className="pointer-events-none absolute -top-1.5 z-10 w-56 -translate-x-1/2 -translate-y-full border border-[#C5F45B]/70 bg-[#090B0E] px-2.5 py-2 text-[11px] shadow-lg"
+              style={{ left: `${tooltipLeftPct}%` }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#F5F7FA] tabular-nums">
+                  <span
+                    className={`inline-flex h-5 min-w-[1.5rem] items-center justify-center border px-1 font-display text-xs leading-none ${activeBadge.cls}`}
+                  >
+                    {activeBadge.code}
+                  </span>
+                  {activePoint.ball.over}.{activePoint.ball.ballNumber}
                 </span>
-                {activePoint.ball.over}.{activePoint.ball.ballNumber}
-              </span>
-              <span className="text-[10px] tabular-nums text-[#65707D]">
-                #{activePoint.ball.seq}
-              </span>
-            </div>
-            <p className="mt-1 truncate font-medium text-[#C5F45B]">
-              {describeBallOutcome(activePoint.ball)} ·{" "}
-              <span className="text-[#F5F7FA]">{activePoint.ball.batter}</span>
-            </p>
-            <p className="truncate text-[10px] text-[#929BA7]">
-              {activePoint.ball.commentary ??
-                `${activePoint.ball.bowler} to ${activePoint.ball.batter}`}
-            </p>
-          </div>
-        )}
+                <span className="text-[10px] tabular-nums text-[#65707D]">
+                  #{activePoint.ball.seq}
+                </span>
+              </div>
+              <p className="mt-1 truncate font-medium text-[#C5F45B]">
+                {describeBallOutcome(activePoint.ball)} ·{" "}
+                <span className="text-[#F5F7FA]">{activePoint.ball.batter}</span>
+              </p>
+              <p className="truncate text-[10px] text-[#929BA7]">
+                {activePoint.ball.commentary ??
+                  `${activePoint.ball.bowler} to ${activePoint.ball.batter}`}
+              </p>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <svg
           viewBox={`0 0 ${width} ${height}`}
@@ -214,45 +226,48 @@ export function PulseLine({
           role="img"
           aria-label={`Innings Pulse Line showing ${recent.length} deliveries across ${overBands.length} overs. Boundaries spike upward, wickets drop downward.`}
         >
-          {/* Alternating subtle over bands & markers */}
-          {overBands.map((band, bi) => (
-            <g key={`${band.over}-${bi}`}>
-              {band.even && (
-                <rect
-                  x={band.xStart}
-                  y={0}
-                  width={Math.max(0, band.xEnd - band.xStart)}
-                  height={height - 16}
-                  fill="#171C22"
-                  fillOpacity="0.45"
-                />
-              )}
-              {bi > 0 && (
-                <line
-                  x1={band.xStart}
-                  y1={0}
-                  x2={band.xStart}
-                  y2={height - 16}
-                  stroke="#2A323B"
-                  strokeWidth="1"
-                  strokeDasharray="2 3"
-                />
-              )}
-              {band.xEnd - band.xStart >= (dense ? 26 : 18) && (
-                <text
-                  x={(band.xStart + band.xEnd) / 2}
-                  y={height - 4}
-                  textAnchor="middle"
-                  fill="#65707D"
-                  fontSize="8.5"
-                  fontWeight="600"
-                  fontFamily="Inter, sans-serif"
-                >
-                  OV {band.over}
-                </text>
-              )}
-            </g>
-          ))}
+          {/* Alternating subtle over bands + current-over highlight */}
+          {overBands.map((band, bi) => {
+            const isCurrentOver = currentOverNum !== null && band.over === currentOverNum;
+            return (
+              <g key={`${band.over}-${bi}`}>
+                {(band.even || isCurrentOver) && (
+                  <rect
+                    x={band.xStart}
+                    y={0}
+                    width={Math.max(0, band.xEnd - band.xStart)}
+                    height={height - 16}
+                    fill={isCurrentOver ? "#C5F45B" : "#171C22"}
+                    fillOpacity={isCurrentOver ? "0.08" : "0.45"}
+                  />
+                )}
+                {bi > 0 && (
+                  <line
+                    x1={band.xStart}
+                    y1={0}
+                    x2={band.xStart}
+                    y2={height - 16}
+                    stroke="#2A323B"
+                    strokeWidth="1"
+                    strokeDasharray="2 3"
+                  />
+                )}
+                {band.xEnd - band.xStart >= (dense ? 26 : 18) && (
+                  <text
+                    x={(band.xStart + band.xEnd) / 2}
+                    y={height - 4}
+                    textAnchor="middle"
+                    fill={isCurrentOver ? "#C5F45B" : "#65707D"}
+                    fontSize="8.5"
+                    fontWeight={isCurrentOver ? "700" : "600"}
+                    fontFamily="Inter, sans-serif"
+                  >
+                    OV {band.over}
+                  </text>
+                )}
+              </g>
+            );
+          })}
 
           {/* Baseline reference grid */}
           <line
@@ -280,8 +295,12 @@ export function PulseLine({
             strokeOpacity="0.45"
           />
 
-          {/* Heartbeat polyline */}
-          <polyline
+          {/* Heartbeat polyline with smooth draw-in on innings/mode change */}
+          <motion.polyline
+            key={inningsKey}
+            initial={{ pathLength: 0, opacity: 0.5 }}
+            animate={{ pathLength: 1, opacity: 1 }}
+            transition={{ duration: 0.65, ease: BROADCAST_EASE }}
             fill="none"
             stroke="#929BA7"
             strokeWidth={dense ? "1.35" : "1.75"}
@@ -403,7 +422,7 @@ export function PulseLine({
               {winProbSide.battingShort}
             </span>
             <span className="font-display text-xl leading-none font-extrabold text-[#C5F45B]">
-              {winProbSide.battingPct}%
+              <RollingNumber value={winProbSide.battingPct} suffix="%" durationMs={400} />
             </span>
           </div>
           <div className="h-6 w-px bg-[#29333E] sm:h-px sm:w-full" />
@@ -412,7 +431,7 @@ export function PulseLine({
               {winProbSide.bowlingShort}
             </span>
             <span className="font-display text-xl leading-none font-extrabold text-[#FF7438]">
-              {winProbSide.bowlingPct}%
+              <RollingNumber value={winProbSide.bowlingPct} suffix="%" durationMs={400} />
             </span>
           </div>
           <span className="hidden text-[8px] font-semibold tracking-wider text-[#667382] uppercase sm:block">

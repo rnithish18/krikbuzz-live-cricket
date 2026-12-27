@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { X, LogIn, UserPlus } from "lucide-react";
 import type { PublicUser } from "@krikbuzz/shared";
 import { api, ApiError } from "../api/client";
+import { drawerRightVariants, modalOverlayVariants } from "../motion/motionTokens";
 
 interface AuthDrawerProps {
   open: boolean;
@@ -36,8 +38,6 @@ export function AuthDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  if (!open) return null;
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -62,13 +62,29 @@ export function AuthDrawer({
   };
 
   return (
-    <div
+    <AnimatePresence>
+    {open && (
+    <motion.div
+      key="auth-drawer-overlay"
+      variants={modalOverlayVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex justify-end bg-black/75"
       role="dialog"
       aria-modal="true"
       aria-label={mode === "login" ? "Sign in" : "Create fan account"}
     >
-      <div className="flex h-full w-full max-w-sm flex-col border-l border-[#272E37] bg-[#11151A]">
+      <motion.div
+        variants={drawerRightVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
+        className="flex h-full w-full max-w-sm flex-col border-l border-[#272E37] bg-[#11151A]"
+      >
         <div className="flex items-center justify-between border-b border-[#272E37] px-4 py-3">
           <h2 className="font-display text-xl font-bold tracking-wide text-[#F5F7FA] uppercase">
             {mode === "login" ? "Fan Sign In" : "Create Fan Account"}
@@ -198,7 +214,9 @@ export function AuthDrawer({
             Public signups always receive the fan role. Matches, balls, ranks, and Ask work without signing in.
           </p>
         </form>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
+    )}
+    </AnimatePresence>
   );
 }
