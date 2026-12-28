@@ -2,6 +2,8 @@
 
 **Every Ball. Every Moment. Every Fan.**
 
+**Live Demo:** [https://krikbuzz-live-pgjv.onrender.com](https://krikbuzz-live-pgjv.onrender.com)
+
 Real-time, mobile-first cricket match centre built as a TypeScript monorepo (`shared`, `server`, `client`). Uses PostgreSQL (Prisma), Redis Pub/Sub (with local in-memory fallback), pure `ws` WebSockets, React + Vite + Tailwind + Framer Motion + TanStack Query, and Gemini-primary / Groq-fallback AI behind a single grounded `llm()` manager.
 
 ---

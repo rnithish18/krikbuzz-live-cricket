@@ -1,6 +1,7 @@
 # KRIKBUZZ LIVE — System Architecture
 
 > **Tagline:** Every Ball. Every Moment. Every Fan.
+> **Live URL:** https://krikbuzz-live-pgjv.onrender.com
 > **Deployment:** Single Render web service serving `/api`, `/ws`, and built `client/dist`, backed by managed PostgreSQL and Redis.
 
 ---
